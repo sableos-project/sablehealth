@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -18,6 +19,7 @@ Item {
     readonly property color inkColor: dark ? "#FFFFFF" : "#12171C"
     readonly property color secondaryColor: dark ? "#A6A6A6" : "#515B66"
     readonly property color accentColor: dark ? "#2E9BD6" : "#1A6FA0"
+    readonly property var smokeMetric: HealthModel.metric(0, HealthModel.demo)
     readonly property var primaryPages: ["Dashboard", "Sleep", "Move", "Vitals", "Trends"]
     readonly property var detailIds: page === "Sleep" ? [2, 3, 10, 11] :
         page === "Move" ? [0, 6, 7, 8, 9, 14] :
@@ -25,7 +27,8 @@ Item {
 
     function openPage(name) {
         if (name === "Settings") {
-            draftWidgets = HealthModel.dashboardSlots.slice()
+            const saved = HealthModel.dashboardSlots
+            draftWidgets = [saved[0], saved[1], saved[2], saved[3]]
             selectionMessage = ""
         }
         page = name
@@ -44,7 +47,7 @@ Item {
         if (step === 0) {
             HealthModel.demo = false
             openPage("Dashboard")
-            return HealthModel.metric(0, false).value === "—"
+            return smokeMetric.value === "—"
         }
         if (step === 1)
             HealthModel.demo = true
