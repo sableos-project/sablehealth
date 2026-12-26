@@ -121,7 +121,9 @@ const RESTING_HISTORY: [i32; 7] = [64, 66, 62, 61, 63, 60, 61];
 const SLEEP_SEGMENTS: [(i32, i32); 6] = [(60, 1), (84, 2), (90, 1), (48, 3), (132, 1), (48, 3)];
 
 fn find(id: i32) -> Option<&'static Widget> {
-    usize::try_from(id).ok().and_then(|index| WIDGETS.get(index))
+    usize::try_from(id)
+        .ok()
+        .and_then(|index| WIDGETS.get(index))
 }
 
 #[no_mangle]
