@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Static SH-N0 contract checks, not native compilation or runtime tests."""
+import json
+import pathlib
+import re
+import tomllib
+import xml.etree.ElementTree as ET
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def need(condition, label):
+    if not condition:
+        raise SystemExit(f"HOLD_CONTRACT: {label}")
+
+
+def main():
+    manifest = json.loads((ROOT / "manifest.json").read_text())
+    cargo = tomllib.loads((ROOT / "core/Cargo.toml").read_text())
+    lock = tomllib.loads((ROOT / "core/Cargo.lock").read_text())
+    need(manifest["id"] == "sablehealth", "app identity")
+    need(manifest["version"] == cargo["package"]["version"] == "0.1.0", "version")
+    need(not manifest["permissions"] and not manifest["permissionReasons"], "no permissions")
+    need(not manifest["handlesUriSchemes"] and not manifest["deepLinks"], "no URI handlers")
+    need(not manifest["testedOn"]["widths"] and not manifest["testedOn"]["inputModes"], "unqualified device status")
+    need((ROOT / "qml" / manifest["entryPoint"]).is_file(), "entry point")
+    need(ET.parse(ROOT / manifest["icon"]).getroot().tag.endswith("svg"), "icon XML")
+    need(len(lock["package"]) == 1 and lock["package"][0]["name"] == cargo["package"]["name"], "no Rust dependencies")
+    need("dependencies" not in cargo, "no Rust dependency section")
+    rust = (ROOT / "core/src/lib.rs").read_text()
+    headers = (ROOT / "src/Core.h").read_text()
+    exports = set(re.findall(r'pub extern "C" fn (sh_[a-z_]+)\(', rust))
+    declarations = set(re.findall(r'\b(sh_[a-z_]+)\(', headers))
+    need(exports == declarations and len(exports) == 9, "ABI symbol set")
+    need("static WIDGETS: [Widget; 20]" in rust and "const DEFAULTS: [i32; 4] = [0, 1, 3, 5]" in rust, "catalog")
+    need(not re.search(r"\bunsafe\s*\{", rust), "unsafe blocks")
+    need("bool m_demo = false" in (ROOT / "src/HealthModel.h").read_text(), "opt-in demo")
+    qml = (ROOT / "qml/HealthApp.qml").read_text()
+    for required in ("Dashboard", "Sleep", "Move", "Vitals", "Trends", "Sources", "Settings", "synthetic data only", "No health records"):
+        need(required in qml, f"UI contract {required}")
+    need("#2E9BD6" in qml and "#1A6FA0" in qml, "Sable palette")
+    sonar = (ROOT / "sonar-project.properties").read_text()
+    need("sonar.organization=sableos-project\n" in sonar and "sonar.projectKey=sableos-project_sablehealth\n" in sonar, "Sonar identity")
+    print("PASS_SH_N0_STATIC_CONTRACT (not native build or physical acceptance)")
+
+
+if __name__ == "__main__":
+    main()

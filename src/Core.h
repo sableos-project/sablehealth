@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <cstdint>
+
+extern "C" {
+std::int32_t sh_widget_count();
+const char *sh_widget_name(std::int32_t id);
+const char *sh_widget_value(std::int32_t id, bool demo);
+const char *sh_widget_detail(std::int32_t id, bool demo);
+std::int32_t sh_widget_graph(std::int32_t id, bool demo);
+std::int32_t sh_default_widget(std::int32_t slot);
+bool sh_selection_valid(std::int32_t a, std::int32_t b, std::int32_t c, std::int32_t d);
+std::int32_t sh_history_sample(std::int32_t series, std::int32_t index, bool demo);
+std::int32_t sh_sleep_segment(std::int32_t index, std::int32_t field, bool demo);
+}
