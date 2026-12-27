@@ -2,6 +2,11 @@
 #pragma once
 
 #include "GoogleHealth.h"
+#include "NativeAccount.h"
+#include <QFutureWatcher>
+#include <QTimer>
+#include <atomic>
+#include <memory>
 #include <QObject>
 #include <QStringList>
 #include <QVariant>
@@ -13,6 +18,8 @@ class HealthModel : public QObject {
     QML_SINGLETON
     Q_PROPERTY(bool sessionActive READ sessionActive NOTIFY sessionChanged)
     Q_PROPERTY(QString sessionStatus READ sessionStatus NOTIFY sessionChanged)
+    Q_PROPERTY(bool busy READ busy NOTIFY sessionChanged)
+    Q_PROPERTY(bool connected READ connected NOTIFY sessionChanged)
     Q_PROPERTY(bool demo READ demo WRITE setDemo NOTIFY demoChanged)
     Q_PROPERTY(QVariantList dashboardSlots READ dashboardSlots NOTIFY dashboardSlotsChanged)
     Q_PROPERTY(QStringList catalog READ catalog CONSTANT)
@@ -23,6 +30,11 @@ public:
     bool sessionActive() const;
     QString sessionStatus() const;
     Q_INVOKABLE void clearSession();
+    Q_INVOKABLE void connectGoogle(const QUrl &file);
+    Q_INVOKABLE void refresh();
+    Q_INVOKABLE QVariantList heartRateZones(int maximum, int resting) const;
+    bool busy() const;
+    bool connected() const;
     bool demo() const;
     void setDemo(bool enabled);
     QVariantList dashboardSlots() const;
@@ -42,4 +54,11 @@ private:
     bool m_demo = false;
     QVariantList m_widgets;
     GoogleHealth::Summary m_summary;
+    NativeAccount m_account;
+    QFutureWatcher<GoogleHealth::Summary> m_reader;
+    QTimer m_refreshTimer;
+    QString m_status;
+    std::shared_ptr<std::atomic_bool> m_cancel = std::make_shared<std::atomic_bool>(true);
+    quint64 m_generation = 0;
+    quint64 m_readGeneration = 0;
 };

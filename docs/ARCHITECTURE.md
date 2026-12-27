@@ -10,3 +10,5 @@ Source references: [legacy Android](https://github.com/aimindseye/sablehealth/tr
 
 ## SH-N1 candidate
 System-browser Python OAuth launcher → stdin access-token pipe → bounded native Qt HTTPS adapter → Rust scalar normalization → HealthModel session summary → existing QML. Only four metrics are wired. No health persistence, token persistence or external backend. See SH_N1.md for deviations from the intended full Rust architecture and outstanding release gates.
+
+Native account controls now own platform authorization in Qt: read a selected local Desktop client, generate PKCE and state using OS entropy, open the system browser, bind loopback only, exchange over HTTPS, retain an expiring access token in memory and clear it on disconnect. QML has no access token property. A QtConcurrent reader keeps the interface responsive and drops results when the session generation changes. Rust owns field mappings and validation; Qt JSON/network code adapts provider envelopes. The independent OS runtime may freeze the process; the 30-minute timer is not unattended synchronization.

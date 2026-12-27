@@ -2,6 +2,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import Sable.Health
 
 Item {
@@ -55,6 +56,13 @@ Item {
             return false
         openPage(pages[step])
         return page === pages[step] && HealthModel.demo
+    }
+
+    FileDialog {
+        id: googleClient
+        title: qsTr("Choose your Google Desktop OAuth client")
+        nameFilters: ["JSON files (*.json)"]
+        onAccepted: HealthModel.connectGoogle(selectedFile)
     }
 
     SystemPalette { id: systemColors }
@@ -232,17 +240,87 @@ Item {
                         }
                         Label {
                             width: sourceColumn.width
-                            text: qsTr("Read-only Google Health session. Last completed calendar day; all available sources. Device-specific attribution is not yet verified. No pairing or background sync.")
+                            text: qsTr("Read-only Google Health session. Last completed calendar day; all available sources. Device-specific attribution is not yet verified. Refreshes while open; no device pairing.")
+                            color: root.secondaryColor
+                            wrapMode: Text.WordWrap
+                        }
+                        Label {
+                            width: sourceColumn.width
+                            text: qsTr("Reads activity, heart metrics and sleep. Google controls consent. Your session is kept only until you close the app.")
                             color: root.secondaryColor
                             wrapMode: Text.WordWrap
                         }
                         ActionButton {
-                            visible: HealthModel.sessionActive
-                            text: qsTr("Clear session")
+                            visible: !HealthModel.connected
+                            text: HealthModel.busy ? qsTr("Connecting…") : qsTr("Connect Google Health")
+                            enabled: !HealthModel.busy
+                            ink: root.inkColor
+                            surface: root.surfaceColor
+                            accent: root.accentColor
+                            onClicked: googleClient.open()
+                        }
+                        ActionButton {
+                            visible: HealthModel.connected
+                            text: HealthModel.busy ? qsTr("Refreshing…") : qsTr("Refresh")
+                            enabled: !HealthModel.busy
+                            ink: root.inkColor
+                            surface: root.surfaceColor
+                            accent: root.accentColor
+                            onClicked: HealthModel.refresh()
+                        }
+                        ActionButton {
+                            visible: HealthModel.connected || HealthModel.sessionActive || HealthModel.busy
+                            text: qsTr("Disconnect")
                             ink: root.inkColor
                             surface: root.surfaceColor
                             accent: root.accentColor
                             onClicked: HealthModel.clearSession()
+                        }
+                    }
+                }
+
+                Column {
+                    visible: root.page === "Move"
+                    width: pageBody.width
+                    spacing: 7
+                    Label {
+                        width: parent.width
+                        text: qsTr("Illustrative heart-rate bands")
+                        color: root.inkColor
+                        font.bold: true
+                        wrapMode: Text.WordWrap
+                    }
+                    Label {
+                        width: parent.width
+                        text: qsTr("Enter your own maximum and optional resting rate. These bands explain a calculation; they are not a personalized exercise prescription.")
+                        color: root.secondaryColor
+                        wrapMode: Text.WordWrap
+                    }
+                    SpinBox {
+                        id: maximumRate
+                        from: 0
+                        to: 300
+                        value: 0
+                        editable: true
+                        height: Math.max(48, implicitHeight)
+                        Accessible.name: qsTr("Maximum heart rate; zero means not supplied")
+                    }
+                    SpinBox {
+                        id: restingRate
+                        from: 0
+                        to: 299
+                        value: 0
+                        editable: true
+                        height: Math.max(48, implicitHeight)
+                        Accessible.name: qsTr("Resting heart rate; zero uses percent maximum")
+                    }
+                    Repeater {
+                        model: HealthModel.heartRateZones(maximumRate.value, restingRate.value)
+                        delegate: Label {
+                            required property var modelData
+                            width: pageBody.width
+                            color: root.inkColor
+                            text: modelData.lower.toFixed(1) + " – " + modelData.upper.toFixed(1) + " bpm"
                         }
                     }
                 }

@@ -157,6 +157,39 @@ private slots:
         QCOMPARE(parse(0, {}, {200, "{}"}).status, Status::Held);
     }
 
+    void dailyActivityAndPagination() {
+        const auto date = civil(Day).value("date");
+        for (const auto &item : QList<QPair<int, QJsonObject>>{
+                 {4, {{"dailyRestingHeartRate", QJsonObject{{"date", date}, {"beatsPerMinute", "61"}}}}},
+                 {5, {{"dailyHeartRateVariability", QJsonObject{{"date", date}, {"averageHeartRateVariabilityMilliseconds", 43.0}}}}},
+                 {11, {{"dailyRespiratoryRate", QJsonObject{{"date", date}, {"breathsPerMinute", 17.0}}}}},
+                 {12, {{"dailyOxygenSaturation", QJsonObject{{"date", date}, {"averagePercentage", 98.0}}}}}}) {
+            QCOMPARE(parse(item.first, Day, {200, encode({{"dataPoints", QJsonArray{item.second}}})}).status, Status::Available);
+            QCOMPARE(parse(item.first, Day, {200, encode({{"dataPoints", QJsonArray{item.second, item.second}}})}).status, Status::Held);
+            QCOMPARE(parse(item.first, Day.addDays(1), {200, encode({{"dataPoints", QJsonArray{item.second}}})}).status, Status::Held);
+            QVERIFY(request(item.first, Day).url.path().endsWith("/dataPoints"));
+        }
+        auto active = bucket("activeMinutes", "activeMinutesRollupByActivityLevel", QJsonArray{
+            QJsonObject{{"activityLevel", "LIGHT"}, {"activeMinutesSum", "10"}},
+            QJsonObject{{"activityLevel", "MODERATE"}, {"activeMinutesSum", "20"}}});
+        QCOMPARE(parse(6, Day, rollup({active})).value, 20);
+        QCOMPARE(parse(8, Day, rollup({bucket("totalCalories", "kcalSum", 512.4)})).value, 512);
+        const auto exercise = QJsonObject{{"exercise", QJsonObject{{"interval", QJsonObject{{"civilStartTime", civil(Day)}}}}}};
+        QCOMPARE(parse(9, Day, {200, encode({{"dataPoints", QJsonArray{exercise}}})}).value, 1);
+        int pages = 0;
+        const auto paged = read(Day, [&](const Request &plan) {
+            if (!plan.url.path().contains("/sleep/"))
+                return Response{200, "{}"};
+            ++pages;
+            return pages == 1 ? Response{200, encode({{"dataPoints", QJsonArray{sleepRow(false, Day, "20")}}, {"nextPageToken", "second"}})}
+                              : sleepRows({sleepRow(true, Day, "462")});
+        });
+        QCOMPARE(pages, 2);
+        QCOMPARE(paged.metrics.value(2).value, 462);
+        const auto loop = read(Day, [](const Request &) { return Response{200, "{\"nextPageToken\":\"loop\"}"}; });
+        QCOMPARE(loop.metrics.value(2).status, Status::Held);
+    }
+
     void sessionAndTransport() {
         QVERIFY(validToken("synthetic.token-~_"));
         QVERIFY(!validToken({}));
@@ -173,7 +206,7 @@ private slots:
         QVERIFY(!fetchSession(Day, {}, manager).date.isValid());
         QCOMPARE(manager.calls, 0);
         const auto result = fetchSession(Day, "synthetic.token", manager);
-        QCOMPARE(manager.calls, 4);
+        QCOMPARE(manager.calls, 13);
         QCOMPARE(result.metrics.value(0).status, Status::Missing);
         manager.status = 403;
         QCOMPARE(fetchSession(Day, "synthetic.token", manager).metrics.value(1).status, Status::Denied);

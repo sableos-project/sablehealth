@@ -78,6 +78,21 @@ private slots:
         QCOMPARE(model.metric(0, false).value("value").toString(), QString::fromUtf8("—"));
     }
 
+    void nativeControlsAndLegacyAnalytics() {
+        HealthModel model;
+        QVERIFY(!model.connected());
+        QVERIFY(!model.busy());
+        model.refresh();
+        model.connectGoogle(QUrl("https://example.invalid/client"));
+        QVERIFY(!model.connected());
+        QVERIFY(model.sessionStatus().contains("client"));
+        QCOMPARE(model.heartRateZones(200, 60).size(), 5);
+        QCOMPARE(model.heartRateZones(200, 60).first().toMap().value("lower").toDouble(), 130.0);
+        QVERIFY(model.heartRateZones(0, 0).isEmpty());
+        QVERIFY(model.heartRateZones(180, 180).isEmpty());
+        model.clearSession();
+    }
+
     void selectedWidgetsAndDemo() {
         HealthModel model;
         QVERIFY(model.saveWidgets({19, 3, 4, 0}));

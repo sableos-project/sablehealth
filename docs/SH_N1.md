@@ -34,3 +34,13 @@ Use an enabled Google Health API and Desktop client with personal Google account
 - https://developers.google.com/health/data-types/sleep
 
 Rollback: leave draft unmerged and remove the independent build. Existing production data and OS images are unaffected.
+
+
+## Consolidation revision
+The current revision replaces the normal Python authorization entry with native Qt system-browser OAuth and in-app Connect/Refresh/Disconnect. Tokens stay in process memory. Session expiry and consent failures clear live data. The 30-minute timer is foreground/session behavior, not an OS background service. Platform I/O remains Qt; Rust owns the provider field catalog, value limits, unit conversion and ported heart-rate-band calculation.
+
+Adds daily resting HR, RMSSD HRV, activity, total calories, exercise count, respiration and daily SpO₂; sleep details; bounded pagination (eight pages, 200 rows); complete seven-day step/resting-HR history. Daily oxygen date is the provider's date key and must be compared with live source records during acceptance; it is not relabeled as a sleep wake date. Unsupported temperature variation, fitness, proprietary readiness and goal/personal-baseline widgets stay unavailable. The complete catalog is retained without inventing metrics.
+
+The earlier limitation and validation sections above describe the initial 6557be9 candidate. Current revision requires fresh hosted results. Live OAuth, native OS integration and device acceptance still require owner execution. The legacy calculator reference is aimindseye/sablehealth core/HeartRateZone.kt at 6b8dac2d972c27ec8d9df4955b7ccd430f359f3b, with its unchanged golden vectors. This is illustrative arithmetic, not physiological classification of recorded data.
+
+Build location: GitHub Actions Ubuntu 24.04, Linux x86_64. Build outputs and source packages are independent of SableOS-native; ARM64 native phone packaging uses the OS's Qt/sysroot/cargo wrapper after explicit integration review. Local macOS compilation and ARM64 compatibility are not established by host CI.

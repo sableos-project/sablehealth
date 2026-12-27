@@ -12,7 +12,7 @@ Rectangle {
     required property color surface
     required property color ink
     required property color secondary
-    readonly property var samples: HealthModel.history(series, demo)
+    readonly property var samples: HealthModel.sessionActive ? HealthModel.history(series, demo) : HealthModel.history(series, demo)
     implicitHeight: body.implicitHeight + 24
     radius: 12
     color: surface

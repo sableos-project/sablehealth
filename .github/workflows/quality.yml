@@ -27,7 +27,7 @@ jobs:
       - name: Install host build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y cmake g++ gcovr python3-coverage qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript
+          sudo apt-get install --no-install-recommends -y cmake g++ gcovr python3-coverage qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-dialogs qml6-module-qtquick-layouts qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript
           rustup toolchain install 1.92.0 --profile minimal --component rustfmt --component clippy --component llvm-tools-preview
           cargo install cargo-llvm-cov --version 0.6.16 --locked
       - name: Preflight (Rust and Qt)
@@ -56,6 +56,21 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: https://sonarcloud.io
+      - name: Stage independent Linux development bundle
+        run: |
+          cmake --install build --prefix "$PWD/build/stage"
+          cp README.md LICENSE manifest.json build/stage/
+          tar -czf build/sablehealth-linux-x86_64-dev.tar.gz -C build/stage .
+          sha256sum build/sablehealth-linux-x86_64-dev.tar.gz > build/sablehealth-linux-x86_64-dev.tar.gz.sha256
+      - name: Upload development bundle and coverage
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sablehealth-linux-x86_64-dev
+          path: |
+            build/sablehealth-linux-x86_64-dev.tar.gz
+            build/sablehealth-linux-x86_64-dev.tar.gz.sha256
+            coverage/
+          if-no-files-found: error
       - name: Fork Sonar status
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
         run: echo "Sonar not run on untrusted fork; maintainer-owned review branch required before merge."

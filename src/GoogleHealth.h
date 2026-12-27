@@ -3,8 +3,10 @@
 
 #include <QByteArray>
 #include <QDate>
+#include <QDateTime>
 #include <QJsonObject>
 #include <QMap>
+#include <QList>
 #include <QString>
 #include <QUrl>
 #include <functional>
@@ -20,6 +22,9 @@ struct Metric {
 struct Summary {
     QDate date;
     QMap<int, Metric> metrics;
+    QMap<int, QString> descriptions;
+    QMap<int, QList<qint64>> history;
+    QDateTime fetchedAt;
 };
 struct Request {
     QUrl url;
@@ -34,6 +39,7 @@ Request request(int id, QDate date);
 Metric parse(int id, QDate date, const Response &response);
 Summary read(QDate date, const Fetch &fetch);
 Summary fetchSession(QDate date, const QByteArray &token);
-Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager);
+Summary fetchSession(QDate date, const QByteArray &token, const std::function<bool()> &cancelled);
+Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager, const std::function<bool()> &cancelled = {});
 bool validToken(const QByteArray &token);
 }

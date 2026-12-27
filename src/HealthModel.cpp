@@ -2,14 +2,20 @@
 #include "HealthModel.h"
 #include "Core.h"
 #include <utility>
+#include <QtConcurrent/QtConcurrentRun>
 
 namespace {
 GoogleHealth::Summary pendingSummary;
 
 QString displayValue(int id, qint64 value) {
     switch (id) {
-    case 1: return QStringLiteral("%1 bpm").arg(value);
+    case 1: case 4: return QStringLiteral("%1 bpm").arg(value);
     case 2: return QStringLiteral("%1h %2m").arg(value / 60).arg(value % 60);
+    case 5: return QStringLiteral("%1 ms").arg(value);
+    case 6: return QStringLiteral("%1 min").arg(value);
+    case 8: return QStringLiteral("%1 kcal").arg(value);
+    case 11: return QStringLiteral("%1 /min").arg(value);
+    case 12: return QStringLiteral("%1%").arg(value);
     case 7: return QStringLiteral("%1 mi").arg(value / 100.0, 0, 'f', 2);
     default: return QString::number(value);
     }
@@ -18,6 +24,71 @@ QString displayValue(int id, qint64 value) {
 
 HealthModel::HealthModel(QObject *parent) : QObject(parent), m_summary(std::exchange(pendingSummary, {})) {
     resetWidgets();
+    m_refreshTimer.setInterval(30 * 60 * 1000);
+    connect(&m_refreshTimer, &QTimer::timeout, this, &HealthModel::refresh);
+    connect(&m_account, &NativeAccount::authorized, this, [this] {
+        m_refreshTimer.start();
+        refresh();
+    });
+    connect(&m_account, &NativeAccount::stateChanged, this, [this](const QString &message) {
+        ++m_generation;
+        m_cancel->store(true);
+        m_summary = {};
+        m_status = message;
+        m_refreshTimer.stop();
+        emit sessionChanged();
+    });
+    connect(&m_reader, &QFutureWatcher<GoogleHealth::Summary>::finished, this, [this] {
+        if (m_readGeneration == m_generation && m_account.connected()) {
+            m_summary = m_reader.result();
+            for (const auto &metric : m_summary.metrics) {
+                if (metric.status == GoogleHealth::Status::Denied) {
+                    clearSession();
+                    m_status = QStringLiteral("Access changed · Connect again");
+                    emit sessionChanged();
+                    return;
+                }
+            }
+            m_status.clear();
+        }
+        emit sessionChanged();
+    });
+}
+
+bool HealthModel::busy() const { return m_reader.isRunning() || m_account.pending(); }
+bool HealthModel::connected() const { return m_account.connected(); }
+
+void HealthModel::connectGoogle(const QUrl &file) {
+    clearSession();
+    m_account.authorize(file);
+}
+
+void HealthModel::refresh() {
+    if (!connected() || busy())
+        return;
+    m_readGeneration = m_generation;
+    auto token = m_account.token();
+    m_cancel = std::make_shared<std::atomic_bool>(false);
+    const auto cancelled = m_cancel;
+    m_status = QStringLiteral("Refreshing Google Health");
+    m_reader.setFuture(QtConcurrent::run([token, cancelled]() mutable {
+        const auto result = GoogleHealth::fetchSession(QDate::currentDate().addDays(-1), token, [cancelled] { return cancelled->load(); });
+        token.fill('\0');
+        return result;
+    }));
+    emit sessionChanged();
+}
+
+QVariantList HealthModel::heartRateZones(int maximum, int resting) const {
+    QVariantList result;
+    for (int band = 0; band < 5; ++band) {
+        const double lower = sh_zone_boundary(maximum, resting, band, false);
+        const double upper = sh_zone_boundary(maximum, resting, band, true);
+        if (lower < 0)
+            return {};
+        result.append(QVariantMap{{"lower", lower}, {"upper", upper}});
+    }
+    return result;
 }
 
 void HealthModel::seedSession(GoogleHealth::Summary summary) {
@@ -27,12 +98,15 @@ void HealthModel::seedSession(GoogleHealth::Summary summary) {
 bool HealthModel::sessionActive() const { return m_summary.date.isValid(); }
 
 QString HealthModel::sessionStatus() const {
+    if (!m_status.isEmpty())
+        return m_status;
     if (!sessionActive())
         return QStringLiteral("Not connected · No health records");
     return QStringLiteral("Google Health · all sources · %1").arg(m_summary.date.toString(Qt::ISODate));
 }
 
 void HealthModel::clearSession() {
+    m_account.disconnectAccount();
     if (sessionActive()) {
         m_summary = {};
         emit sessionChanged();
@@ -64,8 +138,22 @@ QVariantMap HealthModel::metric(int id, bool demoMode, bool live) const {
         {QStringLiteral("detail"), QString::fromUtf8(sh_widget_detail(id, demoMode))},
         {QStringLiteral("graph"), sh_widget_graph(id, demoMode)},
     };
-    if (demoMode || !live || !sessionActive() || !m_summary.metrics.contains(id))
+    if (demoMode || !live || !sessionActive())
         return result;
+    if (m_summary.descriptions.contains(id)) {
+        result["value"] = m_summary.descriptions.value(id);
+        result["detail"] = QStringLiteral("Google Health · primary sleep");
+        return result;
+    }
+    if (id == 19) {
+        result["value"] = m_summary.fetchedAt.isValid() ? m_summary.fetchedAt.toLocalTime().toString(Qt::ISODate) : QStringLiteral("—");
+        result["detail"] = QStringLiteral("Fetched time · record day %1").arg(m_summary.date.toString(Qt::ISODate));
+        return result;
+    }
+    if (!m_summary.metrics.contains(id)) {
+        result["detail"] = QStringLiteral("Not available from this source");
+        return result;
+    }
     const auto metric = m_summary.metrics.value(id);
     using GoogleHealth::Status;
     switch (metric.status) {
@@ -83,6 +171,11 @@ QVariantMap HealthModel::metric(int id, bool demoMode, bool live) const {
 
 QVariantList HealthModel::history(int series, bool demoMode) const {
     QVariantList result;
+    if (!demoMode && m_summary.history.contains(series)) {
+        for (const auto value : m_summary.history.value(series))
+            result.append(value);
+        return result;
+    }
     for (int index = 0; index < 7; ++index) {
         const int value = sh_history_sample(series, index, demoMode);
         if (value < 0)
