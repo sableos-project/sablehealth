@@ -391,6 +391,26 @@ private slots:
         offline.transportError = true;
         QCOMPARE(fetchSession(Day, "synthetic.token", offline).metrics.value(0).issue, Issue::Network);
     }
+
+    void networkPaginationUsesSameBoundedTransport() {
+        FakeManager manager;
+        int pages = 0;
+        manager.handler = [&](const QNetworkRequest &request, const QByteArray &) {
+            if (!request.url().path().contains("/sleep/"))
+                return Response{200, "{}"};
+            ++pages;
+            if (!request.url().query().contains("pageToken"))
+                return Response{200, encode({{"dataPoints", QJsonArray{sleepRow(false, Day, "20")}},
+                                             {"nextPageToken", "synthetic-next"}})};
+            return sleepRows({sleepRow(true, Day, "462")});
+        };
+        const auto result = fetchSession(Day, "synthetic.token", manager);
+        QCOMPARE(pages, 2);
+        QCOMPARE(result.metrics.value(2).value, 462);
+        QCOMPARE(result.requestCount, 16);
+        QVERIFY(manager.peak <= 3);
+        QCOMPARE(manager.active, 0);
+    }
 };
 
 QTEST_GUILESS_MAIN(GoogleHealthTest)

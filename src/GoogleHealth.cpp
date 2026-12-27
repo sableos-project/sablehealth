@@ -64,8 +64,10 @@ QDateTime sessionTime(const QJsonObject &interval, const QString &edge) {
     const auto offset = interval.value(edge + "UtcOffset").toString();
     static const QRegularExpression timestamp(QStringLiteral("(Z|[+-][0-9]{2}:[0-9]{2})$"));
     static const QRegularExpression duration(QStringLiteral("^-?[0-9]{1,5}s$"));
+    if (!timestamp.match(physical).hasMatch() || !duration.match(offset).hasMatch())
+        return {};
     const int seconds = offset.chopped(1).toInt();
-    if (!timestamp.match(physical).hasMatch() || !duration.match(offset).hasMatch() || qAbs(seconds) > 64800)
+    if (qAbs(seconds) > 64800)
         return {};
     const auto instant = QDateTime::fromString(physical, Qt::ISODateWithMs);
     if (!instant.isValid())
