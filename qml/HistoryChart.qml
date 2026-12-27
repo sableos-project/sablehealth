@@ -13,6 +13,8 @@ Rectangle {
     required property color ink
     required property color secondary
     readonly property var samples: HealthModel.sessionActive ? HealthModel.history(series, demo) : HealthModel.history(series, demo)
+    readonly property real lowerBound: series === 0 || samples.length !== 7 ? 0 : Math.max(0, Math.min.apply(null, samples) - 5)
+    readonly property real upperBound: samples.length !== 7 ? 1 : Math.max(lowerBound + 1, Math.max.apply(null, samples) + (series === 0 ? 0 : 5))
     implicitHeight: body.implicitHeight + 24
     radius: 12
     color: surface
@@ -43,13 +45,17 @@ Rectangle {
             width: body.width
             height: 80
             Accessible.role: Accessible.Graphic
-            Accessible.name: chart.series === 0 ? qsTr("Synthetic steps history") : qsTr("Synthetic resting heart rate history")
+            objectName: "historyPlot"
+            Accessible.name: (chart.demo ? qsTr("Synthetic · ") : qsTr("Google Health · ")) +
+                (chart.series === 0 ? qsTr("Steps history") : qsTr("Resting heart rate history"))
             onWidthChanged: requestPaint()
             onHeightChanged: requestPaint()
             Connections {
                 target: chart
                 function onSamplesChanged() { plot.requestPaint() }
                 function onAccentChanged() { plot.requestPaint() }
+                function onLowerBoundChanged() { plot.requestPaint() }
+                function onUpperBoundChanged() { plot.requestPaint() }
             }
             onPaint: {
                 const ctx = getContext("2d")
@@ -62,14 +68,14 @@ Rectangle {
                 ctx.lineWidth = 2
                 if (chart.series === 0) {
                     for (let i = 0; i < 7; ++i) {
-                        const barHeight = chart.samples[i] / 9000 * (height - 4)
-                        ctx.fillRect(i * step + step * 0.2, height - barHeight, step * 0.6, barHeight)
+                        const barHeight = chart.samples[i] / chart.upperBound * (height - 8)
+                        ctx.fillRect(i * step + step * 0.2, height - 4 - barHeight, step * 0.6, barHeight)
                     }
                 } else {
                     ctx.beginPath()
                     for (let i = 0; i < 7; ++i) {
                         const x = (i + 0.5) * step
-                        const y = height - 4 - (chart.samples[i] - 55) / 15 * (height - 8)
+                        const y = height - 4 - (chart.samples[i] - chart.lowerBound) / (chart.upperBound - chart.lowerBound) * (height - 8)
                         if (i === 0)
                             ctx.moveTo(x, y)
                         else
@@ -78,7 +84,7 @@ Rectangle {
                     ctx.stroke()
                     for (let i = 0; i < 7; ++i) {
                         const x = (i + 0.5) * step
-                        const y = height - 4 - (chart.samples[i] - 55) / 15 * (height - 8)
+                        const y = height - 4 - (chart.samples[i] - chart.lowerBound) / (chart.upperBound - chart.lowerBound) * (height - 8)
                         ctx.beginPath()
                         ctx.arc(x, y, 3, 0, Math.PI * 2)
                         ctx.fill()
@@ -87,9 +93,10 @@ Rectangle {
             }
         }
         Label {
+            objectName: "historyValues"
             visible: chart.samples.length === 7
             width: body.width
-            text: qsTr("Demo · oldest to newest: ") + chart.samples.join(" · ")
+            text: (chart.demo ? qsTr("Demo · oldest to newest: ") : qsTr("Google Health · oldest to newest: ")) + chart.samples.join(" · ")
             color: chart.secondary
             wrapMode: Text.WordWrap
         }

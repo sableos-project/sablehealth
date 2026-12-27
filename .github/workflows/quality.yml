@@ -76,6 +76,7 @@ jobs:
             build/sablehealth-linux-x86_64-dev.tar.gz
             build/sablehealth-linux-x86_64-dev.tar.gz.sha256
             coverage/
+            build/ui-evidence/
           if-no-files-found: error
       - name: Fork Sonar status
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository

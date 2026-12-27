@@ -26,3 +26,8 @@ The independent app build does not invoke the Q25 OS builder or Titan 2 modem/sy
 [Architecture](docs/ARCHITECTURE.md) · [SH-N1 delivery and acceptance](docs/SH_N1.md) · [Security](SECURITY.md) · [Design](docs/DESIGN_CONTRACT.md)
 
 The historical Android repositories and SableOS-native remain separate. Owner alone merges and installs. Apache-2.0.
+
+## SH-N1 phone UI correction
+The Titan 2 review identified light selectors inside dark Settings and an unhandled native Back key. Standard controls and popups now inherit the app's selected palette. Back/XF86Back, Alt+Left and Escape close the widget popup first, then return a secondary screen to Dashboard. At Dashboard, the shell may return to Frames; this app does not request process exit. Window titles include the current page so the native shell can observe navigation.
+
+Tab/Shift+Tab moves focus; Space and Return/Enter activate buttons. Settings scrolls focused controls into view. Enable Settings → Data mode → Demo to inspect synthetic seven-day graphs in Move, Vitals and Trends. Live graphs use provider labels and scale to their seven observed values. Host UI tests exercise real Qt keys, palettes, popups, focus and synthetic graph rendering; physical retesting is still required for this revision.

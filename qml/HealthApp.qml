@@ -42,6 +42,40 @@ Item {
         selectionMessage = ""
     }
 
+    function handleBack() {
+        if (googleClient.visible) {
+            googleClient.close()
+            return true
+        }
+        for (let i = 0; i < widgetPickers.count; ++i) {
+            const picker = widgetPickers.itemAt(i)
+            if (picker && picker.popup.visible) {
+                picker.popup.close()
+                return true
+            }
+        }
+        if (page === "Dashboard")
+            return false
+        openPage("Dashboard")
+        return true
+    }
+
+    function revealFocusedControl(control) {
+        if (!control)
+            return
+        let ancestor = control.parent
+        while (ancestor && ancestor !== scroll.contentItem)
+            ancestor = ancestor.parent
+        if (!ancestor)
+            return
+        const top = control.mapToItem(scroll.contentItem, 0, 0).y
+        const bottom = top + control.height
+        if (top < scroll.contentY)
+            scroll.contentY = Math.max(0, top)
+        else if (bottom > scroll.contentY + scroll.height)
+            scroll.contentY = Math.max(0, Math.min(bottom - scroll.height, scroll.contentHeight - scroll.height))
+    }
+
     // Invoked only by the standalone smoke harness, with synthetic data.
     function smokeStep(step) {
         if (step === 0) {
@@ -72,9 +106,10 @@ Item {
         color: root.backgroundColor
     }
 
-    Keys.onEscapePressed: function(event) {
-        root.openPage("Dashboard")
-        event.accepted = true
+    Shortcut {
+        sequences: [StandardKey.Back, "Escape"]
+        autoRepeat: false
+        onActivated: root.handleBack()
     }
 
     // The viewport supplies width; content supplies height. Do not feed the
@@ -100,6 +135,7 @@ Item {
             }
             ActionButton {
                 id: sourcesButton
+                objectName: "sourcesButton"
                 text: qsTr("Sources")
                 ink: root.inkColor
                 surface: root.surfaceColor
@@ -109,6 +145,7 @@ Item {
             }
             ActionButton {
                 id: settingsButton
+                objectName: "settingsButton"
                 text: qsTr("Settings")
                 ink: root.inkColor
                 surface: root.surfaceColor
@@ -131,6 +168,7 @@ Item {
 
         Flickable {
             id: scroll
+            objectName: "pageScroll"
             anchors.top: status.bottom
             anchors.topMargin: 7
             anchors.bottom: navigation.top
@@ -200,6 +238,7 @@ Item {
                 }
 
                 HistoryChart {
+                    objectName: "stepsHistory"
                     visible: root.page === "Move" || root.page === "Trends"
                     series: 0
                     demo: HealthModel.demo
@@ -211,6 +250,7 @@ Item {
                 }
 
                 HistoryChart {
+                    objectName: "restingHistory"
                     visible: root.page === "Vitals" || root.page === "Trends"
                     series: 1
                     demo: HealthModel.demo
@@ -298,6 +338,7 @@ Item {
                     }
                     SpinBox {
                         id: maximumRate
+                        objectName: "maximumRate"
                         from: 0
                         to: 300
                         value: 0
@@ -307,6 +348,7 @@ Item {
                     }
                     SpinBox {
                         id: restingRate
+                        objectName: "restingRate"
                         from: 0
                         to: 299
                         value: 0
@@ -374,6 +416,7 @@ Item {
                         }
                         ActionButton {
                             text: qsTr("Demo")
+                            objectName: "demoButton"
                             ink: root.inkColor
                             surface: root.surfaceColor
                             accent: root.accentColor
@@ -391,10 +434,12 @@ Item {
                         wrapMode: Text.WordWrap
                     }
                     Repeater {
+                        id: widgetPickers
                         model: 4
                         delegate: ComboBox {
                             id: picker
                             required property int index
+                            objectName: "dashboardPicker" + index
                             width: settings.width
                             height: Math.max(48, implicitHeight)
                             model: HealthModel.catalog
@@ -435,6 +480,7 @@ Item {
                         }
                         ActionButton {
                             text: qsTr("Save")
+                            objectName: "saveButton"
                             ink: root.inkColor
                             surface: root.surfaceColor
                             accent: root.accentColor

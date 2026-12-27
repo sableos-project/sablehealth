@@ -84,6 +84,23 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME native_account_test COMMAND native_account_test)
 
+  qt_add_executable(ui_test tests/ui_test.cpp src/HealthModel.cpp src/HealthModel.h
+    src/GoogleHealth.cpp src/GoogleHealth.h src/NativeAccount.cpp src/NativeAccount.h)
+  target_include_directories(ui_test PRIVATE src)
+  target_compile_definitions(ui_test PRIVATE SABLEHEALTH_QML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/qml/Main.qml")
+  target_link_libraries(ui_test PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick
+    Qt6::QuickControls2 Qt6::Test Qt6::Network Qt6::Concurrent
+    sablehealth_core Threads::Threads ${CMAKE_DL_LIBS})
+  add_dependencies(ui_test sablehealth_rust)
+  if(SABLEHEALTH_COVERAGE)
+    target_compile_options(ui_test PRIVATE --coverage)
+    target_link_options(ui_test PRIVATE --coverage)
+  endif()
+  add_test(NAME ui_test COMMAND ui_test)
+  set_tests_properties(ui_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;SABLEHEALTH_UI_EVIDENCE=${CMAKE_CURRENT_BINARY_DIR}/ui-evidence"
+    TIMEOUT 60)
+
   add_test(NAME cli_boundaries COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cli.py" "$<TARGET_FILE:sablehealth>")
   set_tests_properties(cli_boundaries PROPERTIES
