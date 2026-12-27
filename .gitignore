@@ -12,3 +12,5 @@
 *.key
 .DS_Store
 __pycache__/
+.coverage
+/.ci-gitleaks-source/

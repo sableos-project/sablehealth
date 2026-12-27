@@ -20,6 +20,34 @@ private slots:
         QVERIFY(model.sleepSegments(false).isEmpty());
     }
 
+    void invalidInputsAndSignals() {
+        HealthModel model;
+        QSignalSpy selectionChanged(&model, &HealthModel::dashboardSlotsChanged);
+        QVERIFY(model.saveWidgets({0, 1, 3, 5}));
+        QCOMPARE(selectionChanged.count(), 0);
+        QVERIFY(model.saveWidgets({4, 5, 6, 7}));
+        QCOMPARE(selectionChanged.count(), 1);
+        QVERIFY(model.saveWidgets({4, 5, 6, 7}));
+        QCOMPARE(selectionChanged.count(), 1);
+        QVERIFY(!model.saveWidgets({QVariant(), 1, 2, 3}));
+        QVERIFY(!model.saveWidgets({QStringLiteral("not-a-widget"), 1, 2, 3}));
+        QVERIFY(!model.saveWidgets({-1, 1, 2, 3}));
+        QCOMPARE(selectionChanged.count(), 1);
+        QCOMPARE(model.dashboardSlots(), QVariantList({4, 5, 6, 7}));
+        QVERIFY(model.history(-1, true).isEmpty());
+        QVERIFY(model.history(2, true).isEmpty());
+        QCOMPARE(model.history(1, true).size(), 7);
+        QCOMPARE(model.metric(-1, true).value("name").toString(), QStringLiteral("Unavailable"));
+        QCOMPARE(model.metric(20, true).value("detail").toString(), QStringLiteral("Unknown widget"));
+        QCOMPARE(model.metric(9, true).value("value").toString(), QString::fromUtf8("—"));
+        model.resetWidgets();
+        QCOMPARE(selectionChanged.count(), 2);
+        model.resetWidgets();
+        QCOMPARE(selectionChanged.count(), 2);
+        model.setDemo(false);
+        QVERIFY(!model.demo());
+    }
+
     void selectedWidgetsAndDemo() {
         HealthModel model;
         QVERIFY(model.saveWidgets({19, 3, 4, 0}));

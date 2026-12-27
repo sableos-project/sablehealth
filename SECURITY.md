@@ -6,4 +6,6 @@ Do not share personal health values, account IDs, raw provider responses, creden
 
 Before live data: review Google's current scope and endpoint contract; authorize read-only via PKCE/system browser; verify the actual desktop credential store and encrypted storage; refuse plaintext fallback; separate source coverage, freshness and observed time; bound inputs/pages and retries; test revocation, deletion of local data, offline and backup paths. No writes to Google Health or external analytics/AI transmission.
 
-CI checks locked dependencies, licenses, full-history redacted secret scanning, Rust/C++ test coverage, QML lint and Sonar. Same-repository PR Sonar is mandatory using the existing SONAR_TOKEN; untrusted forks receive no token. Fix or explicitly resolve security findings rather than disabling a gate.
+CI checks locked dependencies, licenses, full-history redacted secret scanning, Rust/C++/Python test coverage, QML lint and Sonar. Same-repository PR Sonar is mandatory using the existing SONAR_TOKEN; untrusted forks receive no token. Fix or explicitly resolve security findings rather than disabling a gate.
+
+The Gitleaks scanner is built from a pinned upstream Git commit with readonly Go module resolution and verified unchanged lock/checksum files. Preserve full-history redacted scanning; do not waive or mark the dependency-lock finding accepted.

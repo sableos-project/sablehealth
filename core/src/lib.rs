@@ -10,108 +10,51 @@ struct Widget {
     graph: i32,
 }
 
+impl Widget {
+    const fn demo(
+        name: &'static CStr,
+        value: &'static CStr,
+        detail: &'static CStr,
+        graph: i32,
+    ) -> Self {
+        Self {
+            name,
+            sample: Some((value, detail)),
+            graph,
+        }
+    }
+
+    const fn without_demo(name: &'static CStr) -> Self {
+        Self {
+            name,
+            sample: None,
+            graph: 0,
+        }
+    }
+}
+
 // Fixed IDs are part of the UI contract. Graph 1 = progress; 2 = sleep stages.
 static WIDGETS: [Widget; 20] = [
-    Widget {
-        name: c"Steps",
-        sample: Some((c"7,420", c"of 9,000 · Demo")),
-        graph: 1,
-    },
-    Widget {
-        name: c"Heart rate",
-        sample: Some((c"74 bpm", c"Latest sample · Demo")),
-        graph: 0,
-    },
-    Widget {
-        name: c"Sleep duration",
-        sample: Some((c"7h 42m", c"Last night · Demo")),
-        graph: 0,
-    },
-    Widget {
-        name: c"Sleep stages",
-        sample: Some((c"7h 42m", c"Last night · Demo")),
-        graph: 2,
-    },
-    Widget {
-        name: c"Resting heart rate",
-        sample: Some((c"61 bpm", c"Resting · Demo")),
-        graph: 0,
-    },
-    Widget {
-        name: c"HRV",
-        sample: Some((c"43 ms", c"Overnight · Demo")),
-        graph: 0,
-    },
-    Widget {
-        name: c"Active minutes",
-        sample: Some((c"42 min", c"Demo")),
-        graph: 0,
-    },
-    Widget {
-        name: c"Distance",
-        sample: Some((c"3.4 mi", c"Demo")),
-        graph: 0,
-    },
-    Widget {
-        name: c"Calories burned",
-        sample: Some((c"512 kcal", c"Demo")),
-        graph: 0,
-    },
-    Widget {
-        name: c"Exercise sessions",
-        sample: None,
-        graph: 0,
-    },
-    Widget {
-        name: c"Sleep schedule",
-        sample: None,
-        graph: 0,
-    },
-    Widget {
-        name: c"Respiratory rate",
-        sample: None,
-        graph: 0,
-    },
-    Widget {
-        name: c"SpO₂",
-        sample: None,
-        graph: 0,
-    },
-    Widget {
-        name: c"Skin temperature variation",
-        sample: None,
-        graph: 0,
-    },
-    Widget {
-        name: c"Heart rate zones",
-        sample: None,
-        graph: 0,
-    },
-    Widget {
-        name: c"Cardio fitness",
-        sample: None,
-        graph: 0,
-    },
-    Widget {
-        name: c"Weekly activity goal",
-        sample: None,
-        graph: 0,
-    },
-    Widget {
-        name: c"Readiness",
-        sample: None,
-        graph: 0,
-    },
-    Widget {
-        name: c"Personal baseline",
-        sample: None,
-        graph: 0,
-    },
-    Widget {
-        name: c"Data freshness details",
-        sample: None,
-        graph: 0,
-    },
+    Widget::demo(c"Steps", c"7,420", c"of 9,000 · Demo", 1),
+    Widget::demo(c"Heart rate", c"74 bpm", c"Latest sample · Demo", 0),
+    Widget::demo(c"Sleep duration", c"7h 42m", c"Last night · Demo", 0),
+    Widget::demo(c"Sleep stages", c"7h 42m", c"Last night · Demo", 2),
+    Widget::demo(c"Resting heart rate", c"61 bpm", c"Resting · Demo", 0),
+    Widget::demo(c"HRV", c"43 ms", c"Overnight · Demo", 0),
+    Widget::demo(c"Active minutes", c"42 min", c"Demo", 0),
+    Widget::demo(c"Distance", c"3.4 mi", c"Demo", 0),
+    Widget::demo(c"Calories burned", c"512 kcal", c"Demo", 0),
+    Widget::without_demo(c"Exercise sessions"),
+    Widget::without_demo(c"Sleep schedule"),
+    Widget::without_demo(c"Respiratory rate"),
+    Widget::without_demo(c"SpO₂"),
+    Widget::without_demo(c"Skin temperature variation"),
+    Widget::without_demo(c"Heart rate zones"),
+    Widget::without_demo(c"Cardio fitness"),
+    Widget::without_demo(c"Weekly activity goal"),
+    Widget::without_demo(c"Readiness"),
+    Widget::without_demo(c"Personal baseline"),
+    Widget::without_demo(c"Data freshness details"),
 ];
 
 const DEFAULTS: [i32; 4] = [0, 1, 3, 5];

@@ -51,6 +51,7 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+  find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
   qt_add_executable(model_test tests/model_test.cpp src/HealthModel.cpp src/HealthModel.h)
   target_include_directories(model_test PRIVATE src)
   target_link_libraries(model_test PRIVATE Qt6::Core Qt6::Qml Qt6::Test
@@ -61,6 +62,11 @@ if(BUILD_TESTING)
     target_link_options(model_test PRIVATE --coverage)
   endif()
   add_test(NAME model_test COMMAND model_test)
+
+  add_test(NAME cli_boundaries COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cli.py" "$<TARGET_FILE:sablehealth>")
+  set_tests_properties(cli_boundaries PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 45)
 
   foreach(VIEWPORT 411x411 549x549 432x960)
     add_test(NAME qml_smoke_${VIEWPORT} COMMAND sablehealth --smoke-test --size ${VIEWPORT})
