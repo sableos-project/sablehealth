@@ -119,6 +119,11 @@ private slots:
         }
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
+        for (const auto &path : {directory.path(), directory.filePath("missing.json")}) {
+            model.connectGooglePath(path);
+            QVERIFY(!model.busy());
+            QVERIFY(auth.isEmpty());
+        }
         const auto path = directory.filePath("synthetic client.json");
         QFile file(path);
         QVERIFY(file.open(QIODevice::WriteOnly));

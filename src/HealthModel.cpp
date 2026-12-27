@@ -2,6 +2,7 @@
 #include "HealthModel.h"
 #include "Core.h"
 #include <QDir>
+#include <QFileInfo>
 #include <QStandardPaths>
 #include <utility>
 #include <QtConcurrent/QtConcurrentRun>
@@ -95,7 +96,7 @@ QString HealthModel::defaultGoogleClientPath() const {
 }
 
 void HealthModel::connectGooglePath(const QString &path) {
-    connectGoogle(QDir::isAbsolutePath(path) ? QUrl::fromLocalFile(path) : QUrl{});
+    connectGoogle(QDir::isAbsolutePath(path) && QFileInfo(path).isFile() ? QUrl::fromLocalFile(path) : QUrl{});
 }
 
 void HealthModel::refresh() {
