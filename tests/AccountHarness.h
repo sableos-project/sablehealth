@@ -19,6 +19,7 @@ class Reply final : public QNetworkReply {
 public:
     QByteArray data;
     explicit Reply(QByteArray body, QObject *parent) : QNetworkReply(parent), data(std::move(body)) {
+        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, 200);
         open(QIODevice::ReadOnly | QIODevice::Unbuffered);
         QTimer::singleShot(0, this, [this] { emit readyRead(); setFinished(true); emit finished(); });
     }

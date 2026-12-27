@@ -351,6 +351,14 @@ Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager 
         for (int day = 6; day >= 0; --day) {
             const auto target = date.addDays(-day);
             const auto metric = day == 0 ? result.metrics.value(id) : parse(id, target, fetch(request(id, target)));
+            if (metric.status == Status::Denied) {
+                for (auto &entry : result.metrics)
+                    entry = {Status::Denied, -1};
+                result.history.clear();
+                result.descriptions.clear();
+                result.fetchedAt = {};
+                return result;
+            }
             if (metric.status != Status::Available) {
                 values.clear();
                 break;

@@ -204,7 +204,9 @@ void NativeAccount::exchange(const QByteArray &code) {
         m_deadline.stop();
         const auto token = acceptedToken(*body);
         const auto expiry = QJsonDocument::fromJson(*body).object().value("expires_in").toInt();
-        if (reply->error() != QNetworkReply::NoError || token.isEmpty() || expiry < 1 || expiry > 86400) {
+        if (reply->error() != QNetworkReply::NoError
+            || reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200
+            || token.isEmpty() || expiry < 1 || expiry > 86400) {
             fail(QStringLiteral("Authorization failed · Check Google account permissions"));
             return;
         }

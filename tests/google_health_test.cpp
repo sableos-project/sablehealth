@@ -82,6 +82,7 @@ class FakeManager : public QNetworkAccessManager {
 public:
     int calls = 0;
     int status = 200;
+    int denyAt = 0;
     QByteArray payload = "{}";
 protected:
     QNetworkReply *createRequest(Operation operation, const QNetworkRequest &request, QIODevice *outgoing) override {
@@ -91,7 +92,7 @@ protected:
         Q_ASSERT(request.rawHeader("Authorization") == "Bearer synthetic.token");
         Q_ASSERT(request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt() == QNetworkRequest::ManualRedirectPolicy);
         Q_ASSERT(operation == (outgoing ? PostOperation : GetOperation));
-        return new FakeReply(request, payload, status, this);
+        return new FakeReply(request, payload, calls == denyAt ? 401 : status, this);
     }
 };
 }
@@ -204,6 +205,12 @@ private slots:
         const auto cancelled = fetchSession(Day, "synthetic.token", manager, [] { return true; });
         QCOMPARE(manager.calls, 0);
         QCOMPARE(cancelled.metrics.value(0).status, Status::Held);
+        manager.payload = rollup({bucket("steps", "countSum", "7420")}).body;
+        manager.denyAt = 14;
+        const auto revokedInHistory = fetchSession(Day, "synthetic.token", manager);
+        QCOMPARE(manager.calls, 14);
+        QCOMPARE(revokedInHistory.metrics.value(0).status, Status::Denied);
+        QVERIFY(!revokedInHistory.fetchedAt.isValid());
         auto primary = sleepRow(true, Day, "462");
         auto sleep = primary.value("sleep").toObject();
         auto summary = sleep.value("summary").toObject();
