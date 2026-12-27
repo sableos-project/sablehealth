@@ -51,8 +51,11 @@ QDateTime civilSessionTime(const QJsonObject &object) {
     for (const auto &value : fields)
         if (!value.isDouble() || value.toDouble() != value.toInt())
             return {};
-    return {QDate(date.value("year").toInt(), date.value("month").toInt(), date.value("day").toInt()),
-            QTime(time.value("hours").toInt(), time.value("minutes").toInt(), time.value("seconds").toInt()), Qt::UTC};
+    const QDate parsedDate(date.value("year").toInt(), date.value("month").toInt(), date.value("day").toInt());
+    const QTime parsedTime(time.value("hours").toInt(), time.value("minutes").toInt(), time.value("seconds").toInt());
+    if (!parsedDate.isValid() || !parsedTime.isValid())
+        return {};
+    return {parsedDate, parsedTime, Qt::UTC};
 }
 
 // Convert instants with the provider's offset, never the phone's timezone.
