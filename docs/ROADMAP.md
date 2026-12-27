@@ -13,3 +13,5 @@
 Sibling repositories unchanged; do not reopen prior Android M8-G technical acceptance or reinterpret its owner closure as full qualification. Only official Google Health read scopes planned. No Gadgetbridge, direct ring/watch data, Health Connect, Android app or cloud service. Each milestone has independent source identity, CI, local test and device gates; an unexecuted test is not PASS.
 
 SH-N1 reader follow-up: one native Sync now flow; Today/Yesterday date selection with provider-local wake-day sleep; bounded three-request concurrency and range-based history; explicit partial/error/previous-reading states. Host qualification and owner physical/API acceptance remain separate. The Android runtime is outside this follow-up. See SH_N1.md for bounds, privacy and remaining source-attribution limits.
+
+SH-N1 phone follow-up: compact live stage totals and specific temperature validation captions. Wake-date acquisition, daily vitals and both history graphs are owner-observed; temperature cause, exact source attribution and new-head acceptance remain open.

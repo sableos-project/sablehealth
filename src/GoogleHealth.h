@@ -16,7 +16,10 @@ class QNetworkAccessManager;
 
 namespace GoogleHealth {
 enum class Status { Missing, Available, Held, Denied };
-enum class Issue { None, Timeout, TimeLimit, Cancelled, Network, Http, InvalidResponse, Incomplete };
+enum class Issue {
+    None, Timeout, TimeLimit, Cancelled, Network, Http, InvalidResponse, Incomplete,
+    MultipleDailyRecords, WrongRecordDate, BaselineUnavailable, TemperatureFields, TemperatureDifference
+};
 struct Metric {
     Status status = Status::Missing;
     qint64 value = -1;

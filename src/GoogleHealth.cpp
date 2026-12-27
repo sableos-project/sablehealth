@@ -158,24 +158,41 @@ Metric sleep(QDate date, const QJsonArray &rows) {
     return result;
 }
 
+Metric temperature(const QJsonObject &row) {
+    const auto nightly = row.value("nightlyTemperatureCelsius");
+    const auto baseline = row.value("baselineTemperatureCelsius");
+    if (!nightly.isDouble())
+        return {Status::Held, -1, false, Issue::TemperatureFields};
+    // The provider baseline is optional. An absent/null baseline is not zero.
+    if (baseline.isUndefined() || baseline.isNull())
+        return {Status::Missing, -1, false, Issue::BaselineUnavailable};
+    if (!baseline.isDouble())
+        return {Status::Held, -1, false, Issue::TemperatureFields};
+    auto result = normalized(13, nightly.toDouble() - baseline.toDouble());
+    if (result.status == Status::Held)
+        result.issue = Issue::TemperatureDifference;
+    return result;
+}
+
+QString stageTotal(const QString &kind, qint64 minutes) {
+    auto label = kind == "REM" ? kind : kind.toLower();
+    label[0] = label[0].toUpper();
+    const auto duration = minutes < 60 ? QStringLiteral("%1m").arg(minutes)
+                                     : QStringLiteral("%1h %2m").arg(minutes / 60).arg(minutes % 60);
+    return label + ' ' + duration;
+}
+
 Metric daily(int id, QDate date, const QJsonArray &rows) {
     if (rows.isEmpty())
         return {};
     if (rows.size() != 1)
-        return {Status::Held, -1, false, Issue::InvalidResponse};
+        return {Status::Held, -1, false, Issue::MultipleDailyRecords};
     const auto spec = Specs.value(id);
     const auto row = rows.first().toObject().value(spec.group).toObject();
     if (row.value("date").toObject() != civil(date).value("date").toObject())
-        return {Status::Held, -1, false, Issue::InvalidResponse};
-    if (id == 13) {
-        const auto nightly = row.value("nightlyTemperatureCelsius");
-        const auto baseline = row.value("baselineTemperatureCelsius");
-        if (nightly.isUndefined() || baseline.isUndefined())
-            return {};
-        if (!nightly.isDouble() || !baseline.isDouble())
-            return {Status::Held, -1, false, Issue::InvalidResponse};
-        return normalized(13, nightly.toDouble() - baseline.toDouble());
-    }
+        return {Status::Held, -1, false, Issue::WrongRecordDate};
+    if (id == 13)
+        return temperature(row);
     auto result = normalized(id, row.value(spec.field));
     result.estimated = row.value("estimated").toBool();
     return result;
@@ -294,6 +311,11 @@ QString issueText(const Metric &metric) {
         return QStringLiteral("Google request failed · HTTP %1").arg(metric.httpStatus);
     case Issue::InvalidResponse: return QStringLiteral("Google response could not be read");
     case Issue::Incomplete: return QStringLiteral("Google results incomplete · Sync again");
+    case Issue::MultipleDailyRecords: return QStringLiteral("Multiple daily records · selection unresolved");
+    case Issue::WrongRecordDate: return QStringLiteral("Google record date differs from selected day");
+    case Issue::BaselineUnavailable: return QStringLiteral("Temperature baseline not provided by Google");
+    case Issue::TemperatureFields: return QStringLiteral("Temperature fields failed validation");
+    case Issue::TemperatureDifference: return QStringLiteral("Temperature difference failed validation");
     case Issue::None: return QStringLiteral("Read incomplete · try again later");
     }
     return {};
@@ -365,7 +387,7 @@ Summary read(QDate date, const Fetch &fetch) {
                         break;
                     }
                     stageTypes.insert(kind);
-                    stages.append(kind + " " + QString::number(minutes.value) + "m");
+                    stages.append(stageTotal(kind, minutes.value));
                 }
                 if (validStages && !stages.isEmpty())
                     result.descriptions.insert(3, stages.join(QStringLiteral(" · ")));

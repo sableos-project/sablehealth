@@ -241,7 +241,7 @@ private slots:
         const auto result = read(Day, [&](const Request &plan) {
             return plan.url.path().contains("/sleep/") ? sleepRows({primary}) : Response{200, "{}"};
         });
-        QVERIFY(result.descriptions.value(3).contains("LIGHT 282m"));
+        QCOMPARE(result.descriptions.value(3), QString::fromUtf8("Light 4h 42m · Deep 1h 24m"));
         QCOMPARE(result.descriptions.value(10), QString::fromUtf8("23:10 – 07:30"));
         QVERIFY(result.fetchedAt.isValid());
     }
@@ -309,6 +309,52 @@ private slots:
             sleep["interval"] = changed; main["sleep"] = sleep;
             QCOMPARE(parse(2, Day, sleepRows({main})).status, Status::Held);
         }
+    }
+
+    void temperatureAvailabilityAndDiagnostics() {
+        const auto date = civil(Day).value("date");
+        const auto parseRow = [&](const QJsonObject &row) {
+            const QJsonObject point{{"dailySleepTemperatureDerivations", row}};
+            return parse(13, Day, sleepRows({point}));
+        };
+        const QJsonObject complete{{"date", date}, {"nightlyTemperatureCelsius", 33.5}, {"baselineTemperatureCelsius", 34.0}};
+        QCOMPARE(parseRow(complete).value, 9950);
+        auto row = complete; row["baselineTemperatureCelsius"] = 33.5;
+        QCOMPARE(parseRow(row).value, 10000); // An explicit true zero delta is available.
+        for (const auto &absent : {QJsonValue(QJsonValue::Undefined), QJsonValue(QJsonValue::Null)}) {
+            row = complete; row["baselineTemperatureCelsius"] = absent;
+            const auto value = parseRow(row);
+            QCOMPARE(value.status, Status::Missing);
+            QCOMPARE(value.issue, Issue::BaselineUnavailable);
+            QVERIFY(issueText(value).contains("baseline not provided"));
+        }
+        for (const auto &field : {"nightlyTemperatureCelsius", "baselineTemperatureCelsius"}) {
+            for (const auto &invalid : {QJsonValue("NaN"), QJsonValue("Infinity"), QJsonValue("synthetic-private"), QJsonValue(true)}) {
+                row = complete; row[field] = invalid;
+                const auto value = parseRow(row);
+                QCOMPARE(value.status, Status::Held);
+                QCOMPARE(value.issue, Issue::TemperatureFields);
+                QVERIFY(issueText(value).contains("fields failed validation"));
+                QVERIFY(!issueText(value).contains("synthetic-private"));
+            }
+        }
+        row = complete; row.remove("nightlyTemperatureCelsius");
+        QCOMPARE(parseRow(row).issue, Issue::TemperatureFields);
+        row = complete; row["nightlyTemperatureCelsius"] = QJsonValue(QJsonValue::Null);
+        QCOMPARE(parseRow(row).issue, Issue::TemperatureFields);
+        row = complete; row["nightlyTemperatureCelsius"] = 100.0;
+        const auto outOfRange = parseRow(row);
+        QCOMPARE(outOfRange.status, Status::Held);
+        QCOMPARE(outOfRange.issue, Issue::TemperatureDifference);
+        QVERIFY(issueText(outOfRange).contains("difference failed validation"));
+        row = complete; row["date"] = civil(Day.addDays(-1)).value("date");
+        const auto wrongDate = parseRow(row);
+        QCOMPARE(wrongDate.issue, Issue::WrongRecordDate);
+        QVERIFY(issueText(wrongDate).contains("date differs"));
+        const QJsonObject point{{"dailySleepTemperatureDerivations", complete}};
+        const auto duplicate = parse(13, Day, {200, encode({{"dataPoints", QJsonArray{point, point}}})});
+        QCOMPARE(duplicate.issue, Issue::MultipleDailyRecords);
+        QVERIFY(issueText(duplicate).contains("Multiple daily records"));
     }
 
     void boundedParallelRefreshAndHistory() {

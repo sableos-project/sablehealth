@@ -286,7 +286,10 @@ QVariantMap HealthModel::metric(int id, bool demoMode, bool live) const {
         break;
     case Status::Denied: result["detail"] = QStringLiteral("Access not granted or expired"); break;
     case Status::Held: result["detail"] = readingDetail(metric); break;
-    case Status::Missing: result["detail"] = QStringLiteral("No record for selected day"); break;
+    case Status::Missing:
+        result["detail"] = metric.issue == GoogleHealth::Issue::BaselineUnavailable
+                           ? GoogleHealth::issueText(metric) : QStringLiteral("No record for selected day");
+        break;
     }
     return result;
 }

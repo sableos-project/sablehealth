@@ -162,6 +162,23 @@ private slots:
         QCOMPARE(reads, 0);
     }
 
+    void temperatureMissingBaselineCaption() {
+        GoogleHealth::Summary summary{QDate(2026, 12, 25), {{13,
+            {GoogleHealth::Status::Missing, -1, false, GoogleHealth::Issue::BaselineUnavailable}}}};
+        HealthModel::seedSession(summary);
+        HealthModel missing;
+        QCOMPARE(missing.metric(13, false).value("value").toString(), QString::fromUtf8("—"));
+        QVERIFY(missing.metric(13, false).value("detail").toString().contains("baseline not provided"));
+        summary.metrics[13] = {GoogleHealth::Status::Held, -1, false, GoogleHealth::Issue::TemperatureFields};
+        HealthModel::seedSession(summary);
+        HealthModel invalid;
+        QVERIFY(invalid.metric(13, false).value("detail").toString().contains("fields failed validation"));
+        summary.metrics[13] = {GoogleHealth::Status::Available, 10000};
+        HealthModel::seedSession(summary);
+        HealthModel zero;
+        QCOMPARE(zero.metric(13, false).value("value").toString(), QString::fromUtf8("0.00 °F"));
+    }
+
     void asynchronousRefreshAndDisconnect() {
         Manager manager;
         QUrl auth;

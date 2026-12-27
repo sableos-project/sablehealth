@@ -6,6 +6,7 @@ import Sable.Health
 
 Rectangle {
     id: card
+    objectName: "metricCard" + metricId
     required property int metricId
     required property bool demo
     required property color surface
@@ -35,9 +36,10 @@ Rectangle {
             width: column.width
         }
         Label {
+            objectName: "metricValue"
             text: card.metric.value
             color: card.ink
-            font.pixelSize: 25
+            font.pixelSize: card.metricId === 3 && !card.demo ? 14 : 25
             font.weight: Font.DemiBold
             wrapMode: Text.WordWrap
             width: column.width

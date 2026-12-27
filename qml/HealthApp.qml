@@ -222,6 +222,7 @@ Item {
 
                 Flow {
                     id: details
+                    objectName: "detailCards"
                     visible: root.detailIds.length > 0
                     width: pageBody.width
                     readonly property bool twoColumns: width >= 320 && heading.font.pixelSize <= 20

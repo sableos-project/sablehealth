@@ -273,6 +273,34 @@ private slots:
         QTRY_VERIFY(samples(item("stepsHistory")).isEmpty());
     }
 
+    void compactLiveStageTotals() {
+        GoogleHealth::Summary summary{QDate(2026, 12, 25), {{2, {GoogleHealth::Status::Available, 462}}}};
+        summary.descriptions[3] = QString::fromUtf8("Awake 17m · Light 4h 42m · Deep 1h 24m · REM 1h 36m");
+        QVERIFY(load(summary));
+        for (const auto &size : {QSize(411, 411), QSize(549, 549), QSize(432, 960)}) {
+            m_window->resize(size);
+            QTRY_COMPARE(m_health->property("width").toInt(), size.width());
+            for (const auto &appearance : {QStringLiteral("Dark"), QStringLiteral("Light")}) {
+                QVERIFY(m_health->setProperty("appearance", appearance));
+                for (const auto &screen : {QStringLiteral("Dashboard"), QStringLiteral("Sleep")}) {
+                    QVERIFY(page(screen));
+                    auto container = screen == "Dashboard" ? m_window->contentItem() : item("detailCards");
+                    QVERIFY(container);
+                    auto card = findItem(container, QStringLiteral("metricCard3"));
+                    QVERIFY(card);
+                    auto label = card->findChild<QQuickItem *>("metricValue");
+                    QVERIFY(label);
+                    QTRY_VERIFY(label->isVisible());
+                    QCOMPARE(label->property("font").value<QFont>().pixelSize(), 14);
+                    QCOMPARE(label->property("text").toString(), summary.descriptions[3]);
+                    QTRY_VERIFY(label->height() > 0 && label->height() < 100);
+                    QVERIFY(label->property("contentWidth").toDouble() <= label->width() + 1);
+                    QVERIFY(snapshot("stage-totals-" + screen.toLower() + '-' + appearance.toLower() + '-' + QString::number(size.width())));
+                }
+            }
+        }
+    }
+
     void syntheticProviderGraphScaleAndAttribution() {
         GoogleHealth::Summary summary{QDate(2026, 12, 25), {{0, {GoogleHealth::Status::Available, 20000}}}};
         summary.history.insert(0, {10000, 13000, 12000, 20000, 24000, 18000, 16000});
