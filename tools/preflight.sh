@@ -6,6 +6,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 for tool in cargo cmake ctest python3; do
     command -v "$tool" >/dev/null || { echo "HOLD_MISSING_TOOL=$tool" >&2; exit 2; }
 done
+sh -n tools/container-build.sh
 python3 -B tools/check_contract.py
 python3 -B -m unittest discover -s tests -p 'test_*.py'
 cargo fmt --manifest-path core/Cargo.toml --all -- --check

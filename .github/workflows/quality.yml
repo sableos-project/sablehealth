@@ -35,7 +35,7 @@ jobs:
       - name: Real coverage (Rust, C++ and Python)
         run: |
           mkdir -p coverage
-          /usr/bin/python3 -B -m coverage run --branch --include='tools/check_contract.py,tools/authorize_google.py' -m unittest discover -s tests -p 'test_*.py'
+          /usr/bin/python3 -B -m coverage run --branch --include='tools/check_contract.py,tools/authorize_google.py,tools/docker_build.py' -m unittest discover -s tests -p 'test_*.py'
           /usr/bin/python3 -B -m coverage report --fail-under=80
           /usr/bin/python3 -B -m coverage xml -o coverage/python.xml
           test -s coverage/python.xml

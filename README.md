@@ -19,7 +19,9 @@ Available mappings include steps, daily average heart rate, sleep duration/stage
 ## Where builds happen
 GitHub Actions on Ubuntu 24.04 builds and tests the independent Linux x86_64 executable. The workflow stages a development bundle; it is not an ARM64 phone package. Local Linux can run the same CMake/preflight commands. A macOS Qt/Rust developer build is possible from this source but is not qualified by the Linux CI results.
 
-Phone delivery will use the ARM64/Qt/sysroot conventions from the active SableOS-native build during separately approved integration. Current native OS sources use a cargo wrapper for cross-compilation and Alpine/postmarketOS packaging; a Linux glibc host binary cannot be installed as a phone package. No OS image rebuild is required for host testing.
+On ai-g732, `python3 tools/docker_build.py --output /srv/sable-build/sablehealth --build` cross-builds an ARM64 Alpine/musl development bundle using the existing SableOS-native SDK. The default is the owner's immutable `sable-q25-shell` image ID. The command needs a clean Git checkout, writes a fresh output directory and records the source/image/toolchain identities. Without `--build`, it only inspects and prints the plan. See [Docker build instructions](packaging/README.md) for the exact setup and receipts.
+
+The independent app build does not invoke the Q25 OS builder or Titan 2 modem/system/image/update commands. SableOS-native launcher, permissions, signing, installation and rollback remain a separate 1.0 integration review. Target compilation does not establish runtime acceptance on Q25, Titan 2 or Pixel 7.
 
 [Architecture](docs/ARCHITECTURE.md) · [SH-N1 delivery and acceptance](docs/SH_N1.md) · [Security](SECURITY.md) · [Design](docs/DESIGN_CONTRACT.md)
 

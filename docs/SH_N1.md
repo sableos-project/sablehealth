@@ -48,7 +48,7 @@ The original Python authorization launcher is retained only as a development ref
 ## Build and delivery
 GitHub Actions Ubuntu 24.04 builds/tests Linux x86_64 and uploads the staged development executable, checksum and coverage evidence after the gates pass. Runtime requires matching Linux Qt libraries; the bundle is not a phone or macOS binary.
 
-Local Linux builds use tools/preflight.sh. A macOS developer build may use Qt 6, CMake and Rust but is not qualified by Linux CI. ARM64 phone packaging must use the same Qt/sysroot/cargo-wrapper conventions as SableOS-native, reviewed read-only from apps/games/CMakeLists.txt and native build documentation. Integration into the OS repository remains a separate 1.0 PR; no image rebuild or phone install is performed here.
+Local Linux builds use tools/preflight.sh. A macOS developer build may use Qt 6, CMake and Rust but is not qualified by Linux CI. The independent ai-g732 Docker entrypoint is `python3 tools/docker_build.py --output /srv/sable-build/sablehealth --build`. It pins the owner-observed SDK image, uses the native ARM64 Alpine/sysroot/cargo-wrapper conventions, mounts clean source read-only and records an isolated build receipt. See packaging/README.md for exact image identity, setup, resource bounds and artifacts. Runner fixtures and host CI do not qualify the actual Docker SDK build. Integration into the OS repository remains a separate 1.0 PR; no image rebuild or phone install is performed here.
 
 ## Acceptance
 Before merge, require exact-source Rust/C++/Python tests, coverage, QML lint/viewport smoke, Sonar, dependency/license and full-history secret scanning. Synthetic native OAuth tests exercise a real local callback with an injected HTTPS response; they do not authenticate a Google account.
