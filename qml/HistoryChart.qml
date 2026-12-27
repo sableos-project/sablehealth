@@ -2,7 +2,6 @@
 import QtQml
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Layouts
 import Sable.Health
 
 Rectangle {
@@ -18,13 +17,14 @@ Rectangle {
     radius: 12
     color: surface
 
-    ColumnLayout {
+    Column {
         id: body
-        anchors.fill: parent
-        anchors.margins: 12
+        x: 12
+        y: 12
+        width: Math.max(0, chart.width - 24)
         spacing: 8
         Label {
-            Layout.fillWidth: true
+            width: body.width
             text: chart.series === 0 ? qsTr("Last 7 days · Steps") : qsTr("Last 7 days · Resting heart rate")
             color: chart.ink
             font.bold: true
@@ -32,14 +32,16 @@ Rectangle {
         }
         Label {
             visible: chart.samples.length === 0
+            width: body.width
+            wrapMode: Text.WordWrap
             text: qsTr("No synchronized history")
             color: chart.secondary
         }
         Canvas {
             id: plot
             visible: chart.samples.length === 7
-            Layout.fillWidth: true
-            Layout.preferredHeight: 80
+            width: body.width
+            height: 80
             Accessible.role: Accessible.Graphic
             Accessible.name: chart.series === 0 ? qsTr("Synthetic steps history") : qsTr("Synthetic resting heart rate history")
             onWidthChanged: requestPaint()
@@ -86,7 +88,7 @@ Rectangle {
         }
         Label {
             visible: chart.samples.length === 7
-            Layout.fillWidth: true
+            width: body.width
             text: qsTr("Demo · oldest to newest: ") + chart.samples.join(" · ")
             color: chart.secondary
             wrapMode: Text.WordWrap

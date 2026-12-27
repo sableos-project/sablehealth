@@ -2,7 +2,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Layouts
 import Sable.Health
 
 Item {
@@ -70,22 +69,29 @@ Item {
         event.accepted = true
     }
 
-    ColumnLayout {
+    // The viewport supplies width; content supplies height. Do not feed the
+    // scroll content's implicit size back into a vertically filling layout.
+    Item {
+        id: frame
         anchors.fill: parent
         anchors.margins: 8
-        spacing: 7
 
-        RowLayout {
-            Layout.fillWidth: true
+        Row {
+            id: header
+            width: frame.width
+            spacing: 7
             Label {
                 text: qsTr("Sable Health")
-                Layout.fillWidth: true
+                width: Math.max(1, header.width - sourcesButton.width - settingsButton.width - 2 * header.spacing)
+                height: Math.max(48, implicitHeight)
+                verticalAlignment: Text.AlignVCenter
                 color: root.inkColor
                 font.pixelSize: 21
                 font.weight: Font.DemiBold
                 wrapMode: Text.WordWrap
             }
             ActionButton {
+                id: sourcesButton
                 text: qsTr("Sources")
                 ink: root.inkColor
                 surface: root.surfaceColor
@@ -94,6 +100,7 @@ Item {
                 onClicked: root.openPage("Sources")
             }
             ActionButton {
+                id: settingsButton
                 text: qsTr("Settings")
                 ink: root.inkColor
                 surface: root.surfaceColor
@@ -104,7 +111,10 @@ Item {
         }
 
         Label {
-            Layout.fillWidth: true
+            id: status
+            anchors.top: header.bottom
+            anchors.topMargin: 7
+            width: frame.width
             text: HealthModel.demo ? qsTr("Demo · synthetic data only") : qsTr("Not connected · No health records")
             color: root.secondaryColor
             wrapMode: Text.WordWrap
@@ -113,35 +123,37 @@ Item {
 
         Flickable {
             id: scroll
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+            anchors.top: status.bottom
+            anchors.topMargin: 7
+            anchors.bottom: navigation.top
+            anchors.bottomMargin: 7
+            width: frame.width
             contentWidth: width
             contentHeight: pageBody.implicitHeight
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-            ColumnLayout {
+            Column {
                 id: pageBody
                 width: scroll.width
                 spacing: 8
 
                 Label {
                     id: heading
-                    Layout.fillWidth: true
+                    width: pageBody.width
                     text: root.page
                     font.pixelSize: 19
                     font.bold: true
                     color: root.inkColor
                 }
 
-                GridLayout {
+                Flow {
                     id: dashboard
                     visible: root.page === "Dashboard"
-                    Layout.fillWidth: true
-                    columns: width >= 320 && heading.font.pixelSize <= 20 ? 2 : 1
-                    columnSpacing: 8
-                    rowSpacing: 8
+                    width: pageBody.width
+                    readonly property bool twoColumns: width >= 320 && heading.font.pixelSize <= 20
+                    spacing: 8
                     Repeater {
                         model: HealthModel.dashboardSlots
                         delegate: MetricCard {
@@ -153,18 +165,17 @@ Item {
                             secondary: root.secondaryColor
                             surface: root.surfaceColor
                             accent: root.accentColor
-                            Layout.fillWidth: true
-                            Layout.columnSpan: index >= 2 ? dashboard.columns : 1
+                            width: dashboard.twoColumns && index < 2 ? Math.floor((dashboard.width - dashboard.spacing) / 2) : dashboard.width
                         }
                     }
                 }
 
-                GridLayout {
+                Flow {
+                    id: details
                     visible: root.detailIds.length > 0
-                    Layout.fillWidth: true
-                    columns: width >= 320 && heading.font.pixelSize <= 20 ? 2 : 1
-                    columnSpacing: 8
-                    rowSpacing: 8
+                    width: pageBody.width
+                    readonly property bool twoColumns: width >= 320 && heading.font.pixelSize <= 20
+                    spacing: 8
                     Repeater {
                         model: root.detailIds
                         delegate: MetricCard {
@@ -175,7 +186,7 @@ Item {
                             secondary: root.secondaryColor
                             surface: root.surfaceColor
                             accent: root.accentColor
-                            Layout.fillWidth: true
+                            width: details.twoColumns ? Math.floor((details.width - details.spacing) / 2) : details.width
                         }
                     }
                 }
@@ -188,7 +199,7 @@ Item {
                     surface: root.surfaceColor
                     ink: root.inkColor
                     secondary: root.secondaryColor
-                    Layout.fillWidth: true
+                    width: pageBody.width
                 }
 
                 HistoryChart {
@@ -199,26 +210,28 @@ Item {
                     surface: root.surfaceColor
                     ink: root.inkColor
                     secondary: root.secondaryColor
-                    Layout.fillWidth: true
+                    width: pageBody.width
                 }
 
                 Rectangle {
                     visible: root.page === "Sources"
-                    Layout.fillWidth: true
+                    width: pageBody.width
                     color: root.surfaceColor
                     radius: 12
                     implicitHeight: sourceColumn.implicitHeight + 24
-                    ColumnLayout {
+                    Column {
                         id: sourceColumn
-                        anchors.fill: parent
-                        anchors.margins: 12
+                        x: 12
+                        y: 12
+                        width: Math.max(0, parent.width - 24)
+                        spacing: 6
                         Label {
                             text: qsTr("Google Health")
                             color: root.inkColor
                             font.bold: true
                         }
                         Label {
-                            Layout.fillWidth: true
+                            width: sourceColumn.width
                             text: qsTr("Not connected. Account authorization and read-only synchronization are planned for SH-N1. No device pairing is needed.")
                             color: root.secondaryColor
                             wrapMode: Text.WordWrap
@@ -226,17 +239,20 @@ Item {
                     }
                 }
 
-                ColumnLayout {
+                Column {
+                    id: settings
                     visible: root.page === "Settings"
-                    Layout.fillWidth: true
+                    width: pageBody.width
                     spacing: 7
                     Label {
                         text: qsTr("Appearance")
                         color: root.inkColor
                         font.bold: true
                     }
-                    RowLayout {
-                        Layout.fillWidth: true
+                    Row {
+                        id: appearanceRow
+                        width: settings.width
+                        spacing: 5
                         Repeater {
                             model: ["System", "Light", "Dark"]
                             delegate: ActionButton {
@@ -246,7 +262,7 @@ Item {
                                 surface: root.surfaceColor
                                 accent: root.accentColor
                                 selected: root.appearance === modelData
-                                Layout.fillWidth: true
+                                width: Math.floor((appearanceRow.width - 2 * appearanceRow.spacing) / 3)
                                 onClicked: root.appearance = modelData
                             }
                         }
@@ -257,15 +273,17 @@ Item {
                         color: root.inkColor
                         font.bold: true
                     }
-                    RowLayout {
-                        Layout.fillWidth: true
+                    Row {
+                        id: dataRow
+                        width: settings.width
+                        spacing: 5
                         ActionButton {
                             text: qsTr("No records")
                             ink: root.inkColor
                             surface: root.surfaceColor
                             accent: root.accentColor
                             selected: !HealthModel.demo
-                            Layout.fillWidth: true
+                            width: Math.floor((dataRow.width - dataRow.spacing) / 2)
                             onClicked: HealthModel.demo = false
                         }
                         ActionButton {
@@ -274,7 +292,7 @@ Item {
                             surface: root.surfaceColor
                             accent: root.accentColor
                             selected: HealthModel.demo
-                            Layout.fillWidth: true
+                            width: Math.floor((dataRow.width - dataRow.spacing) / 2)
                             onClicked: HealthModel.demo = true
                         }
                     }
@@ -283,7 +301,7 @@ Item {
                         text: qsTr("Customize Dashboard widgets")
                         color: root.inkColor
                         font.bold: true
-                        Layout.fillWidth: true
+                        width: settings.width
                         wrapMode: Text.WordWrap
                     }
                     Repeater {
@@ -291,8 +309,8 @@ Item {
                         delegate: ComboBox {
                             id: picker
                             required property int index
-                            Layout.fillWidth: true
-                            Layout.minimumHeight: 48
+                            width: settings.width
+                            height: Math.max(48, implicitHeight)
                             model: HealthModel.catalog
                             currentIndex: root.draftWidgets[index]
                             Accessible.name: qsTr("Dashboard slot %1").arg(index + 1)
@@ -301,19 +319,21 @@ Item {
                     }
                     Label {
                         visible: root.selectionMessage.length > 0
-                        Layout.fillWidth: true
+                        width: settings.width
                         text: root.selectionMessage
                         color: root.inkColor
                         wrapMode: Text.WordWrap
                     }
-                    RowLayout {
-                        Layout.fillWidth: true
+                    Row {
+                        id: saveRow
+                        width: settings.width
+                        spacing: 5
                         ActionButton {
                             text: qsTr("Defaults")
                             ink: root.inkColor
                             surface: root.surfaceColor
                             accent: root.accentColor
-                            Layout.fillWidth: true
+                            width: Math.floor((saveRow.width - 2 * saveRow.spacing) / 3)
                             onClicked: {
                                 root.draftWidgets = [0, 1, 3, 5]
                                 root.selectionMessage = ""
@@ -324,7 +344,7 @@ Item {
                             ink: root.inkColor
                             surface: root.surfaceColor
                             accent: root.accentColor
-                            Layout.fillWidth: true
+                            width: Math.floor((saveRow.width - 2 * saveRow.spacing) / 3)
                             onClicked: root.openPage("Dashboard")
                         }
                         ActionButton {
@@ -333,7 +353,7 @@ Item {
                             surface: root.surfaceColor
                             accent: root.accentColor
                             selected: true
-                            Layout.fillWidth: true
+                            width: Math.floor((saveRow.width - 2 * saveRow.spacing) / 3)
                             onClicked: {
                                 if (HealthModel.saveWidgets(root.draftWidgets))
                                     root.openPage("Dashboard")
@@ -343,7 +363,7 @@ Item {
                         }
                     }
                     Label {
-                        Layout.fillWidth: true
+                        width: settings.width
                         text: qsTr("US units · Preview preferences reset when the app closes. No health records, account tokens or preferences are saved.")
                         color: root.secondaryColor
                         wrapMode: Text.WordWrap
@@ -352,21 +372,31 @@ Item {
             }
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 3
-            Repeater {
-                model: root.primaryPages
-                delegate: ActionButton {
-                    required property string modelData
-                    text: modelData
-                    ink: root.inkColor
-                    surface: root.surfaceColor
-                    accent: root.accentColor
-                    selected: root.page === modelData
-                    Layout.minimumWidth: 48
-                    Layout.fillWidth: true
-                    onClicked: root.openPage(modelData)
+        Flickable {
+            id: navigation
+            anchors.bottom: parent.bottom
+            width: frame.width
+            height: 48
+            contentWidth: navRow.width
+            contentHeight: height
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            Row {
+                id: navRow
+                width: Math.max(navigation.width, 5 * 48 + 4 * spacing)
+                spacing: 3
+                Repeater {
+                    model: root.primaryPages
+                    delegate: ActionButton {
+                        required property string modelData
+                        text: modelData
+                        ink: root.inkColor
+                        surface: root.surfaceColor
+                        accent: root.accentColor
+                        selected: root.page === modelData
+                        width: (navRow.width - 4 * navRow.spacing) / 5
+                        onClicked: root.openPage(modelData)
+                    }
                 }
             }
         }
