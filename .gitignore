@@ -1,0 +1,16 @@
+/build/
+/core/target/
+/target/
+/coverage/
+/.scannerwork/
+*.user
+*.profraw
+.env
+.env.*
+*.sablebackup
+*.pem
+*.key
+.DS_Store
+__pycache__/
+.coverage
+/.ci-gitleaks-source/

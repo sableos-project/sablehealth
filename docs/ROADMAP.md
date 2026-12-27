@@ -1,0 +1,13 @@
+# Release roadmap
+
+| Milestone | Version | Scope |
+|---|---|---|
+| SH-N0 | 0.1.0 | Foundation, test-only UI and quality gates; no real health data |
+| SH-N1 | 0.2.0 | Official read-only Google Health authorization, API capability proof, live summary |
+| SH-N2 | 0.4.0 | History, full familiar UI and verified provider metrics |
+| SH-N3 | 0.6.0 | Encrypted offline cache, sync/recovery, private backup |
+| SH-N4 | 0.8.0 | Transparent source-aware analytics; no unsupported/proprietary scores |
+| SH-N5 | 0.9.0 | Native cross-build, performance, accessibility, device regression and security |
+| SH-N6 | 1.0.0 | Pinned native OS integration and owner acceptance |
+
+Sibling repositories unchanged; do not reopen prior Android M8-G technical acceptance or reinterpret its owner closure as full qualification. Only official Google Health read scopes planned. No Gadgetbridge, direct ring/watch data, Health Connect, Android app or cloud service. Each milestone has independent source identity, CI, local test and device gates; an unexecuted test is not PASS.
