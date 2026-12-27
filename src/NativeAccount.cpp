@@ -187,7 +187,8 @@ void NativeAccount::exchange(const QByteArray &code) {
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setTransferTimeout(15000);
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
-    auto *reply = m_network->post(request, fields.query(QUrl::FullyEncoded).replace(, "%2B").toUtf8());
+    const auto encoded = fields.query(QUrl::FullyEncoded).replace(QChar(0x2b), QStringLiteral("%2B"));
+    auto *reply = m_network->post(request, encoded.toUtf8());
     reply->setReadBufferSize(16385);
     auto body = std::make_shared<QByteArray>();
     const auto generation = m_generation;

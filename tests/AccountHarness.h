@@ -34,13 +34,15 @@ public:
 class Manager final : public QNetworkAccessManager {
 public:
     QByteArray body = tokenBody();
+    QByteArray lastForm;
     int calls = 0;
     QNetworkReply *createRequest(Operation operation, const QNetworkRequest &request, QIODevice *data) override {
         ++calls;
         Q_ASSERT(operation == PostOperation);
         Q_ASSERT(request.url().toString() == "https://oauth2.googleapis.com/token");
         Q_ASSERT(data);
-        Q_ASSERT(data->readAll().contains("code_verifier="));
+        lastForm = data->readAll();
+        Q_ASSERT(lastForm.contains("code_verifier="));
         return new Reply(body, this);
     }
 };

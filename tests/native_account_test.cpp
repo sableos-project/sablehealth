@@ -53,8 +53,9 @@ private slots:
         callback(url, "code=synthetic", false);
         QTest::qWait(30);
         QCOMPARE(manager.calls, 0);
-        callback(url, "code=synthetic");
+        callback(url, "code=synthetic%2Bcode");
         QTRY_COMPARE(authorized.count(), 1);
+        QVERIFY(manager.lastForm.contains("code=synthetic%2Bcode"));
         QVERIFY(account.connected());
         QCOMPARE(account.token(), QByteArray("synthetic.token"));
         account.disconnectAccount();
