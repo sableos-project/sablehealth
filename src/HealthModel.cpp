@@ -39,6 +39,7 @@ HealthModel::HealthModel(NativeAccount *account, Reader reader, QObject *parent)
     m_refreshTimer.setInterval(30 * 60 * 1000);
     connect(&m_refreshTimer, &QTimer::timeout, this, &HealthModel::refresh);
     connect(m_account, &NativeAccount::authorized, this, [this] {
+        setDemo(false);
         m_refreshTimer.start();
         refresh();
     });
@@ -51,6 +52,10 @@ HealthModel::HealthModel(NativeAccount *account, Reader reader, QObject *parent)
         emit sessionChanged();
     });
     connect(&m_reader, &QFutureWatcher<GoogleHealth::Summary>::finished, this, [this] {
+        if (m_readGeneration != m_generation && connected()) {
+            refresh();
+            return;
+        }
         if (m_readGeneration == m_generation && m_account->connected()) {
             m_summary = m_reader.result();
             for (const auto &metric : m_summary.metrics) {

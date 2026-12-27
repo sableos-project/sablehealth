@@ -127,8 +127,10 @@ private slots:
             QVERIFY(model.busy());
             callback(auth, "code=synthetic");
         };
+        model.setDemo(true);
         connectAccount();
         QTRY_VERIFY(model.connected() && !model.busy() && model.sessionActive());
+        QVERIFY(!model.demo());
         QCOMPARE(model.metric(0, false).value("value").toString(), QStringLiteral("7420"));
         QCOMPARE(model.history(0, false).size(), 7);
         QVERIFY(model.metric(3, false).value("value").toString().contains("LIGHT"));
@@ -148,8 +150,13 @@ private slots:
         QTRY_VERIFY(model.connected() && reads.load() >= 4);
         model.refresh(); // Overlapping refresh is ignored.
         model.clearSession();
+        connectAccount(); // Reconnect while the cancelled reader is still finishing.
+        QTRY_VERIFY(model.connected());
+        block.store(false);
         gate.release();
-        QTRY_VERIFY(!model.busy());
+        QTRY_VERIFY(!model.busy() && model.sessionActive());
+        QVERIFY(reads.load() >= 5);
+        model.clearSession();
         QVERIFY(!model.sessionActive());
     }
 
