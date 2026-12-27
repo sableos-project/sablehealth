@@ -48,6 +48,36 @@ private slots:
         QVERIFY(!model.demo());
     }
 
+    void liveSummaryAndClear() {
+        using GoogleHealth::Status;
+        HealthModel::seedSession({QDate(2026, 12, 25), {
+            {0, {Status::Available, 0}}, {1, {Status::Available, 74}},
+            {2, {Status::Available, 462}}, {7, {Status::Available, 100}},
+            {4, {Status::Held, -1}}, {5, {Status::Denied, -1}}, {6, {Status::Missing, -1}}
+        }});
+        HealthModel model;
+        QVERIFY(model.sessionActive());
+        QVERIFY(model.sessionStatus().contains("2026-12-25"));
+        QCOMPARE(model.metric(0, false).value("value").toString(), QStringLiteral("0"));
+        QCOMPARE(model.metric(1, false).value("value").toString(), QStringLiteral("74 bpm"));
+        QCOMPARE(model.metric(2, false).value("value").toString(), QStringLiteral("7h 42m"));
+        QCOMPARE(model.metric(7, false).value("value").toString(), QStringLiteral("1.00 mi"));
+        for (int id : {4, 5, 6})
+            QCOMPARE(model.metric(id, false).value("value").toString(), QString::fromUtf8("—"));
+        QVERIFY(model.metric(4, false).value("detail").toString().contains("incomplete"));
+        QVERIFY(model.metric(5, false).value("detail").toString().contains("Access"));
+        QVERIFY(model.metric(6, false).value("detail").toString().contains("No record"));
+        QCOMPARE(model.metric(0, true).value("value").toString(), QStringLiteral("7,420"));
+        QCOMPARE(model.metric(0, false, false).value("value").toString(), QString::fromUtf8("—"));
+        QSignalSpy changed(&model, &HealthModel::sessionChanged);
+        model.clearSession();
+        model.clearSession();
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(!model.sessionActive());
+        QVERIFY(model.sessionStatus().contains("Not connected"));
+        QCOMPARE(model.metric(0, false).value("value").toString(), QString::fromUtf8("—"));
+    }
+
     void selectedWidgetsAndDemo() {
         HealthModel model;
         QVERIFY(model.saveWidgets({19, 3, 4, 0}));

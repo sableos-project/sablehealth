@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! SH-N0 presentation contract. No network, storage, account, or real health data.
+//! Native presentation and bounded measurement normalization.
 #![forbid(unsafe_op_in_unsafe_fn)]
+
+pub mod summary;
 
 use std::ffi::{c_char, CStr};
 

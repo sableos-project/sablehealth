@@ -20,14 +20,14 @@ class ContractTest(unittest.TestCase):
     def test_repository_contract(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             runpy.run_path(str(ROOT / "tools/check_contract.py"), run_name="__main__")
-        self.assertIn("PASS_SH_N0_STATIC_CONTRACT", out.getvalue())
+        self.assertIn("PASS_SH_N1_STATIC_CONTRACT", out.getvalue())
 
     def check_mutation(self, path, change, label):
         with tempfile.TemporaryDirectory() as folder:
             candidate = Path(folder)
             for relative in (
                 "manifest.json", "core/Cargo.toml", "core/Cargo.lock",
-                "core/src/lib.rs", "src/Core.h", "src/HealthModel.h",
+                "core/src/lib.rs", "core/src/summary.rs", "src/Core.h", "src/HealthModel.h",
                 "qml/HealthApp.qml", "sonar-project.properties",
                 json.loads((ROOT / "manifest.json").read_text())["icon"],
             ):

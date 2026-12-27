@@ -20,3 +20,5 @@ SH-N0 R4 quality correction: Sonar run 52030299858 (47ab2a6eb79a) uploaded analy
 Manual review: default no-data, Demo explicit, swap selected slots, reject duplicate selection, Cancel not committing, Restore defaults then Save, switch theme, all five tabs and Sources/Settings. Resize square and tall. Demo does not persist, history disappears after switching No records, no account prompts and no live values. Check focus and touch targets. No ADB, device root, image flash, or destructive operations. On owner hardware test later through agreed native app packaging rather than Android tooling. Record exact commit and tool versions.
 
 Rollback: discard the standalone build and leave draft unmerged. No production data, extra permissions, installed OS app or sibling repository changes. Never reset or overwrite owner work.
+
+SH-N1 0.2.0 is a draft implementation; current scope and incomplete acceptance are in SH_N1.md. Native preflight result uses PASS_SH_N1_LOCAL_NATIVE_TESTS_NOT_PHYSICAL_ACCEPTANCE.

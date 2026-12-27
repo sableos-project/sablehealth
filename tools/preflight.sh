@@ -7,7 +7,7 @@ for tool in cargo cmake ctest python3; do
     command -v "$tool" >/dev/null || { echo "HOLD_MISSING_TOOL=$tool" >&2; exit 2; }
 done
 python3 -B tools/check_contract.py
-python3 -B -m unittest discover -s tests -p 'test_contract.py'
+python3 -B -m unittest discover -s tests -p 'test_*.py'
 cargo fmt --manifest-path core/Cargo.toml --all -- --check
 cargo clippy --manifest-path core/Cargo.toml --locked --offline --all-targets -- -D warnings
 cargo test --manifest-path core/Cargo.toml --locked --offline
@@ -15,4 +15,4 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
 cmake --build build --parallel 2
 cmake --build build --target all_qmllint
 ctest --test-dir build --output-on-failure
-echo PASS_SH_N0_LOCAL_NATIVE_TESTS_NOT_PHYSICAL_ACCEPTANCE
+echo PASS_SH_N1_LOCAL_NATIVE_TESTS_NOT_PHYSICAL_ACCEPTANCE

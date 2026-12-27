@@ -6,7 +6,7 @@ import sys
 
 def expect(executable, expected, *arguments):
     result = subprocess.run(
-        [executable, *arguments], capture_output=True, text=True, timeout=10,
+        [executable, *arguments], capture_output=True, text=True, input="", timeout=10,
     )
     if result.returncode != expected:
         raise AssertionError(
@@ -25,7 +25,9 @@ def main():
     expect(executable, 0, "--help")
     expect(executable, 0, "--version")
     expect(executable, 0, "--smoke-test")
-    print("PASS_SH_N0_CLI_BOUNDARIES")
+    expect(executable, 2, "--google-health-session")
+    expect(executable, 2, "--google-health-session", "--smoke-test")
+    print("PASS_SH_N1_CLI_BOUNDARIES")
 
 
 if __name__ == "__main__":

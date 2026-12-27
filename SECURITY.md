@@ -9,3 +9,8 @@ Before live data: review Google's current scope and endpoint contract; authorize
 CI checks locked dependencies, licenses, full-history redacted secret scanning, Rust/C++/Python test coverage, QML lint and Sonar. Same-repository PR Sonar is mandatory using the existing SONAR_TOKEN; untrusted forks receive no token. Fix or explicitly resolve security findings rather than disabling a gate.
 
 The Gitleaks scanner is built from a pinned upstream Git commit with readonly Go module resolution and verified unchanged lock/checksum files. Preserve full-history redacted scanning; do not waive or mark the dependency-lock finding accepted.
+
+## SH-N1 candidate
+SH-N0 restrictions above describe the historical baseline. The 0.2.0 candidate introduces explicit owner-launched HTTPS reads and session-only OAuth. No refresh token is requested, persisted or used. Python immutable objects and Qt implicit-sharing buffers cannot promise complete memory zeroization; process exit is the clearing boundary. A local desktop OAuth client secret is not a confidential application credential. The application has no API write route: dailyRollUp uses POST only for documented reads.
+
+Live use requires enabled provider access and owner acceptance. Native credential storage, account switching, renewal, revocation UI and in-app authorization remain unqualified. See docs/SH_N1.md.

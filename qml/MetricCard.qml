@@ -13,7 +13,7 @@ Rectangle {
     required property color secondary
     required property color accent
     property bool showGraph: true
-    readonly property var metric: HealthModel.metric(metricId, demo)
+    readonly property var metric: HealthModel.metric(metricId, demo, HealthModel.sessionActive)
     radius: 12
     color: surface
     implicitHeight: column.implicitHeight + 20

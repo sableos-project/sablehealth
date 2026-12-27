@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.21)
-project(SableHealth VERSION 0.1.0 LANGUAGES CXX)
+project(SableHealth VERSION 0.2.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Test)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Test Network)
 find_package(Threads REQUIRED)
 find_program(CARGO cargo REQUIRED)
 
@@ -14,7 +14,7 @@ add_custom_command(OUTPUT "${RUST_LIB}"
   COMMAND "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${RUST_TARGET_DIR}"
           "${CARGO}" build --locked --offline --release
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/core"
-  DEPENDS core/src/lib.rs core/Cargo.toml core/Cargo.lock rust-toolchain.toml
+  DEPENDS core/src/lib.rs core/src/summary.rs core/Cargo.toml core/Cargo.lock rust-toolchain.toml
   VERBATIM)
 add_custom_target(sablehealth_rust DEPENDS "${RUST_LIB}")
 add_library(sablehealth_core STATIC IMPORTED GLOBAL)
@@ -33,10 +33,10 @@ qt_add_qml_module(sablehealth
   RESOURCE_PREFIX /qt/qml
   OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/Sable/Health"
   QML_FILES ${QML_FILES}
-  SOURCES src/HealthModel.h src/HealthModel.cpp src/Core.h)
+  SOURCES src/HealthModel.h src/HealthModel.cpp src/Core.h src/GoogleHealth.h src/GoogleHealth.cpp)
 target_include_directories(sablehealth PRIVATE src)
 target_link_libraries(sablehealth PRIVATE
-  Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2
+  Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Network
   sablehealth_core Threads::Threads ${CMAKE_DL_LIBS})
 add_dependencies(sablehealth sablehealth_rust)
 
@@ -52,9 +52,9 @@ endif()
 include(CTest)
 if(BUILD_TESTING)
   find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
-  qt_add_executable(model_test tests/model_test.cpp src/HealthModel.cpp src/HealthModel.h)
+  qt_add_executable(model_test tests/model_test.cpp src/HealthModel.cpp src/HealthModel.h src/GoogleHealth.cpp src/GoogleHealth.h)
   target_include_directories(model_test PRIVATE src)
-  target_link_libraries(model_test PRIVATE Qt6::Core Qt6::Qml Qt6::Test
+  target_link_libraries(model_test PRIVATE Qt6::Core Qt6::Qml Qt6::Test Qt6::Network
     sablehealth_core Threads::Threads ${CMAKE_DL_LIBS})
   add_dependencies(model_test sablehealth_rust)
   if(SABLEHEALTH_COVERAGE)
@@ -62,6 +62,17 @@ if(BUILD_TESTING)
     target_link_options(model_test PRIVATE --coverage)
   endif()
   add_test(NAME model_test COMMAND model_test)
+
+  qt_add_executable(google_health_test tests/google_health_test.cpp src/GoogleHealth.cpp src/GoogleHealth.h)
+  target_include_directories(google_health_test PRIVATE src)
+  target_link_libraries(google_health_test PRIVATE Qt6::Core Qt6::Network Qt6::Test
+    sablehealth_core Threads::Threads ${CMAKE_DL_LIBS})
+  add_dependencies(google_health_test sablehealth_rust)
+  if(SABLEHEALTH_COVERAGE)
+    target_compile_options(google_health_test PRIVATE --coverage)
+    target_link_options(google_health_test PRIVATE --coverage)
+  endif()
+  add_test(NAME google_health_test COMMAND google_health_test)
 
   add_test(NAME cli_boundaries COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cli.py" "$<TARGET_FILE:sablehealth>")

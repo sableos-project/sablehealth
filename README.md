@@ -1,27 +1,24 @@
 # Sable Health Native
 
-Version 0.1.0 — SH-N0 foundation candidate, **not a live-health or device-qualified release**.
+Version 0.2.0 — SH-N1 implementation candidate. Qualification status is recorded in docs/SH_N1.md.
 
-Independent Rust/Qt/QML first-party SableOS-native wellness viewer. Planned sole provider is Google Health (read-only); Apple Watch and Fitbit data are available only to the extent verified by that API. No separate Bridge, Android Health Connect, or direct wearable integrations. Legacy Android repositories remain reference-only.
+Independent Rust/Qt/QML viewer for Google Health v4. Read-only access is implemented for the last completed local calendar day: reconciled steps, distance (US miles), daily average heart rate and primary sleep duration. The existing twenty-widget catalog is retained; other measurements remain unavailable. Synthetic Demo data is opt-in and never fills missing live fields.
 
-## Run on a development host
+## Build
+Run `bash tools/preflight.sh` on an Ubuntu development host with the dependencies in .github/workflows/quality.yml.
 
-Requirements: Linux with GCC, CMake 3.21+, Qt 6.4+ Core/Gui/Qml/Quick/QuickControls2/Test and QML runtime/development modules, rustup and Python 3.11+. Install the pinned Rust toolchain from rust-toolchain.toml. See [build and test instructions](docs/BUILD_AND_ACCEPTANCE.md).
+## Owner Google account session
+Enable Google Health API in your Google Cloud project and create a Desktop app OAuth client. Configure External consent with your personal account as a test user when appropriate. Keep the downloaded client JSON outside this checkout. Never upload it, access tokens or health records.
 
+Run:
 ```sh
-bash tools/preflight.sh
-./build/sablehealth
+python3 tools/authorize_google.py --client /private/path/client.json --app build/sablehealth
 ```
 
-Dashboard opens with no records. Settings → Demo selects synthetic samples (no external calls). Choose four distinct Dashboard widgets from a 20-item catalog, Save, or Cancel. Appearance and widget choices are session-only at N0. Sources describes the pending Google Health integration. The primary views preserve the legacy Dashboard/Sleep/Move/Vitals/Trends information model. The desktop host is a preview; no SableOS-native image or package is modified.
+The launcher shows a system-browser consent flow with PKCE and a loopback callback. It requests only activity, health metrics and sleep read scopes. Tokens cross an anonymous stdin pipe into the native app and are never saved or printed. The app reads the selected day once, then releases the token. Sources → Clear session removes the displayed summary; closing the app clears all records. Repeat the launcher to refresh. Revoking the grant is available through your Google Account permissions page.
 
-## Engineering
+This developer launcher is an interim native authorization entry point. In-app Connect/Refresh and secure long-lived authorization remain pending. No background sync, encrypted offline history or analytics migration is claimed in this candidate.
 
-- [Architecture](docs/ARCHITECTURE.md)
-- [Design contract](docs/DESIGN_CONTRACT.md)
-- [Roadmap](docs/ROADMAP.md)
-- [Build and acceptance](docs/BUILD_AND_ACCEPTANCE.md)
-- [Security](SECURITY.md)
-- [Contributor engineering policy](AGENTS.md)
+[Architecture](docs/ARCHITECTURE.md) · [SH-N1 delivery and acceptance](docs/SH_N1.md) · [Security](SECURITY.md) · [Design](docs/DESIGN_CONTRACT.md)
 
-Apache-2.0 original implementation. Reference design from the owner's prior Sable Health app; no Android implementation code or third-party icons copied. Owner alone merges/release-signs/deploys.
+The historical Android repositories and SableOS-native remain separate. Owner alone merges and installs. Apache-2.0.

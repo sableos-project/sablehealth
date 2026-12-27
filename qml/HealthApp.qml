@@ -18,7 +18,7 @@ Item {
     readonly property color inkColor: dark ? "#FFFFFF" : "#12171C"
     readonly property color secondaryColor: dark ? "#A6A6A6" : "#515B66"
     readonly property color accentColor: dark ? "#2E9BD6" : "#1A6FA0"
-    readonly property var smokeMetric: HealthModel.metric(0, HealthModel.demo)
+    readonly property var smokeMetric: HealthModel.metric(0, HealthModel.demo, HealthModel.sessionActive)
     readonly property var primaryPages: ["Dashboard", "Sleep", "Move", "Vitals", "Trends"]
     readonly property var detailIds: page === "Sleep" ? [2, 3, 10, 11] :
         page === "Move" ? [0, 6, 7, 8, 9, 14] :
@@ -115,7 +115,7 @@ Item {
             anchors.top: header.bottom
             anchors.topMargin: 7
             width: frame.width
-            text: HealthModel.demo ? qsTr("Demo · synthetic data only") : qsTr("Not connected · No health records")
+            text: HealthModel.demo ? qsTr("Demo · synthetic data only") : HealthModel.sessionStatus
             color: root.secondaryColor
             wrapMode: Text.WordWrap
             Accessible.description: text
@@ -232,9 +232,17 @@ Item {
                         }
                         Label {
                             width: sourceColumn.width
-                            text: qsTr("Not connected. Account authorization and read-only synchronization are planned for SH-N1. No device pairing is needed.")
+                            text: qsTr("Read-only Google Health session. Last completed calendar day; all available sources. Device-specific attribution is not yet verified. No pairing or background sync.")
                             color: root.secondaryColor
                             wrapMode: Text.WordWrap
+                        }
+                        ActionButton {
+                            visible: HealthModel.sessionActive
+                            text: qsTr("Clear session")
+                            ink: root.inkColor
+                            surface: root.surfaceColor
+                            accent: root.accentColor
+                            onClicked: HealthModel.clearSession()
                         }
                     }
                 }
@@ -278,7 +286,7 @@ Item {
                         width: settings.width
                         spacing: 5
                         ActionButton {
-                            text: qsTr("No records")
+                            text: HealthModel.sessionActive ? qsTr("Google Health") : qsTr("No records")
                             ink: root.inkColor
                             surface: root.surfaceColor
                             accent: root.accentColor

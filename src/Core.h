@@ -13,4 +13,5 @@ std::int32_t sh_default_widget(std::int32_t slot);
 bool sh_selection_valid(std::int32_t a, std::int32_t b, std::int32_t c, std::int32_t d);
 std::int32_t sh_history_sample(std::int32_t series, std::int32_t index, bool demo);
 std::int32_t sh_sleep_segment(std::int32_t index, std::int32_t field, bool demo);
+std::int64_t sh_summary_value(std::int32_t id, double value);
 }
