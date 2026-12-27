@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include "NativeAccount.h"
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QNetworkReply>
+#include <QTcpSocket>
+#include <QTemporaryFile>
+#include <QUrlQuery>
+#include <QtTest>
+
+namespace NativeTest {
+QByteArray tokenBody() {
+    return QJsonDocument(QJsonObject{{"scope", NativeAccount::scopes().join(' ')},
+                                    {"token_type", "Bearer"}, {"access_token", "synthetic.token"},
+                                    {"expires_in", 3600}}).toJson();
+}
+class Reply final : public QNetworkReply {
+public:
+    QByteArray data;
+    explicit Reply(QByteArray body, QObject *parent) : QNetworkReply(parent), data(std::move(body)) {
+        open(QIODevice::ReadOnly | QIODevice::Unbuffered);
+        QTimer::singleShot(0, this, [this] { emit readyRead(); setFinished(true); emit finished(); });
+    }
+    void abort() override { setError(OperationCanceledError, "synthetic"); setFinished(true); emit finished(); }
+    qint64 bytesAvailable() const override { return data.size() + QNetworkReply::bytesAvailable(); }
+    qint64 readData(char *out, qint64 count) override {
+        const auto size = qMin(count, qint64(data.size()));
+        if (!size) return -1;
+        memcpy(out, data.constData(), size_t(size)); data.remove(0, size); return size;
+    }
+};
+class Manager final : public QNetworkAccessManager {
+public:
+    QByteArray body = tokenBody();
+    int calls = 0;
+    QNetworkReply *createRequest(Operation operation, const QNetworkRequest &request, QIODevice *data) override {
+        ++calls;
+        Q_ASSERT(operation == PostOperation);
+        Q_ASSERT(request.url().toString() == "https://oauth2.googleapis.com/token");
+        Q_ASSERT(data);
+        Q_ASSERT(data->readAll().contains("code_verifier="));
+        return new Reply(body, this);
+    }
+};
+void callback(const QUrl &url, const QByteArray &code, bool validState = true) {
+    const QUrlQuery auth(url);
+    const auto redirect = QUrl(auth.queryItemValue("redirect_uri"));
+    auto *socket = new QTcpSocket;
+    QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+    QObject::connect(socket, &QTcpSocket::connected, socket, [=] {
+        socket->write("GET /?state=" + (validState ? auth.queryItemValue("state").toLatin1() : "wrong")
+                      + "&" + code + " HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(redirect.port()) + "\r\n\r\n");
+    });
+    socket->connectToHost("127.0.0.1", quint16(redirect.port()));
+}
+}
+

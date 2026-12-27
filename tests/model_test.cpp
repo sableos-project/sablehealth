@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "HealthModel.h"
 #include <QtTest>
+#include "AccountHarness.h"
+#include <QSemaphore>
+using namespace NativeTest;
 
 class ModelTest final : public QObject {
     Q_OBJECT
@@ -91,6 +94,63 @@ private slots:
         QVERIFY(model.heartRateZones(0, 0).isEmpty());
         QVERIFY(model.heartRateZones(180, 180).isEmpty());
         model.clearSession();
+    }
+
+    void asynchronousRefreshAndDisconnect() {
+        Manager manager;
+        QUrl auth;
+        NativeAccount account(&manager, [&](const QUrl &url) { auth = url; return true; });
+        const QDate day(2026, 12, 25);
+        GoogleHealth::Summary summary{day, {{0, {GoogleHealth::Status::Available, 7420}}}};
+        summary.history.insert(0, {1, 2, 3, 4, 5, 6, 7});
+        summary.descriptions.insert(3, "LIGHT 282m");
+        summary.fetchedAt = QDateTime::currentDateTimeUtc();
+        std::atomic_int reads{0};
+        std::atomic_bool denied{false};
+        std::atomic_bool block{false};
+        QSemaphore gate;
+        HealthModel model(&account, [&](const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
+            reads.fetch_add(1);
+            if (block.load())
+                gate.tryAcquire(1, 5000);
+            auto result = summary;
+            if (denied.load())
+                result.metrics[0] = {GoogleHealth::Status::Denied, -1};
+            return result;
+        });
+        QTemporaryFile client;
+        QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}");
+        client.flush();
+        const auto connectAccount = [&] {
+            model.connectGoogle(QUrl::fromLocalFile(client.fileName()));
+            QVERIFY(model.busy());
+            callback(auth, "code=synthetic");
+        };
+        connectAccount();
+        QTRY_VERIFY(model.connected() && !model.busy() && model.sessionActive());
+        QCOMPARE(model.metric(0, false).value("value").toString(), QStringLiteral("7420"));
+        QCOMPARE(model.history(0, false).size(), 7);
+        QVERIFY(model.metric(3, false).value("value").toString().contains("LIGHT"));
+        QVERIFY(model.metric(19, false).value("detail").toString().contains("Fetched"));
+        QVERIFY(model.metric(17, false).value("detail").toString().contains("Not available"));
+        model.refresh();
+        QTRY_VERIFY(!model.busy());
+        QVERIFY(reads.load() >= 2);
+        denied.store(true);
+        model.refresh();
+        QTRY_VERIFY(!model.connected() && !model.busy());
+        QVERIFY(!model.sessionActive());
+        QVERIFY(model.sessionStatus().contains("Access changed"));
+        denied.store(false);
+        block.store(true);
+        connectAccount();
+        QTRY_VERIFY(model.connected() && reads.load() >= 4);
+        model.refresh(); // Overlapping refresh is ignored.
+        model.clearSession();
+        gate.release();
+        QTRY_VERIFY(!model.busy());
+        QVERIFY(!model.sessionActive());
     }
 
     void selectedWidgetsAndDemo() {

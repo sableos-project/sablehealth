@@ -6,7 +6,7 @@
 /// sleep is minutes asleep, heart rate is a daily average rounded to bpm.
 #[no_mangle]
 pub extern "C" fn sh_summary_value(id: i32, value: f64) -> i64 {
-    if !value.is_finite() || value < 0.0 {
+    if !value.is_finite() || (value < 0.0 && id != 13) {
         return -1;
     }
     let range = match id {
@@ -17,15 +17,19 @@ pub extern "C" fn sh_summary_value(id: i32, value: f64) -> i64 {
         8 => 0.0..=100_000.0,
         9 => 0.0..=1_000.0,
         11 => 0.0..=100.0,
-        12 => 0.0..=100.0,
+        12 | 15 => 0.0..=100.0,
+        13 => -20.0..=20.0,
         2 => 0.0..=1_440.0,
         7 => 0.0..=2_000_000_000.0,
         _ => return -1,
     };
-    if !range.contains(&value) || (![1, 5, 8, 11, 12].contains(&id) && value.fract() != 0.0) {
+    if !range.contains(&value) || (![1, 5, 8, 11, 12, 13, 15].contains(&id) && value.fract() != 0.0)
+    {
         return -1;
     }
-    if id == 7 {
+    if id == 13 {
+        (value * 100.0).round() as i64 + 10000
+    } else if id == 7 {
         (value / 16_093.44).round() as i64
     } else {
         value.round() as i64
@@ -52,6 +56,9 @@ mod tests {
             (9, 2.0, 2),
             (11, 17.4, 17),
             (12, 98.0, 98),
+            (13, -1.0, 9900),
+            (13, 0.5, 10050),
+            (15, 42.3, 42),
         ] {
             assert_eq!(sh_summary_value(id, input), expected);
         }

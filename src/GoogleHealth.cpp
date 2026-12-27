@@ -2,6 +2,7 @@
 #include "GoogleHealth.h"
 #include "Core.h"
 #include <QEventLoop>
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
@@ -21,7 +22,7 @@ const QString Base = QStringLiteral("https://health.googleapis.com/v4/users/me/d
 struct Spec { const char *type; const char *group; const char *field; };
 QMap<int, Spec> specifications() {
     QMap<int, Spec> result;
-    for (const auto id : {0, 1, 2, 4, 5, 6, 7, 8, 9, 11, 12})
+    for (const auto id : {0, 1, 2, 4, 5, 6, 7, 8, 9, 11, 12, 13, 15})
         result.insert(id, {sh_provider_field(id, 0), sh_provider_field(id, 1), sh_provider_field(id, 2)});
     return result;
 }
@@ -54,7 +55,7 @@ Metric normalized(int id, const QJsonValue &value) {
     if (value.isUndefined())
         return {};
     bool ok = false;
-    const bool floating = QList<int>{1, 5, 8, 11, 12}.contains(id);
+    const bool floating = QList<int>{1, 5, 8, 11, 12, 13, 15}.contains(id);
     const double number = floating ? value.toDouble(std::numeric_limits<double>::quiet_NaN())
                                   : value.toString().toLongLong(&ok);
     if (!floating && !ok)
@@ -124,7 +125,18 @@ Metric daily(int id, QDate date, const QJsonArray &rows) {
     const auto row = rows.first().toObject().value(spec.group).toObject();
     if (row.value("date").toObject() != civil(date).value("date").toObject())
         return {Status::Held, -1};
-    return normalized(id, row.value(spec.field));
+    if (id == 13) {
+        const auto nightly = row.value("nightlyTemperatureCelsius");
+        const auto baseline = row.value("baselineTemperatureCelsius");
+        if (nightly.isUndefined() || baseline.isUndefined())
+            return {};
+        if (!nightly.isDouble() || !baseline.isDouble())
+            return {Status::Held, -1};
+        return normalized(13, nightly.toDouble() - baseline.toDouble());
+    }
+    auto result = normalized(id, row.value(spec.field));
+    result.estimated = row.value("estimated").toBool();
+    return result;
 }
 
 Response send(QNetworkAccessManager &manager, const Request &plan, const QByteArray &token) {
@@ -262,15 +274,21 @@ Summary read(QDate date, const Fetch &fetch) {
                 if (!item.value("metadata").toObject().value("mainSleep").toBool())
                     continue;
                 QStringList stages;
+                QSet<QString> stageTypes;
+                bool validStages = true;
                 for (const auto &entry : item.value("summary").toObject().value("stagesSummary").toArray()) {
                     const auto stage = entry.toObject();
                     const auto kind = stage.value("type").toString();
                     const auto minutes = normalized(2, stage.value("minutes"));
-                    if (QStringList{"AWAKE", "LIGHT", "DEEP", "REM", "ASLEEP", "RESTLESS"}.contains(kind)
-                        && minutes.status == Status::Available)
-                        stages.append(kind + " " + QString::number(minutes.value) + "m");
+                    if (!QStringList{"AWAKE", "LIGHT", "DEEP", "REM", "ASLEEP", "RESTLESS"}.contains(kind)
+                        || minutes.status != Status::Available || stageTypes.contains(kind)) {
+                        validStages = false;
+                        break;
+                    }
+                    stageTypes.insert(kind);
+                    stages.append(kind + " " + QString::number(minutes.value) + "m");
                 }
-                if (!stages.isEmpty())
+                if (validStages && !stages.isEmpty())
                     result.descriptions.insert(3, stages.join(QStringLiteral(" · ")));
                 const auto interval = item.value("interval").toObject();
                 const auto start = interval.value("civilStartTime").toObject().value("time").toObject();
@@ -317,8 +335,10 @@ Summary fetchSession(QDate date, const QByteArray &token, const std::function<bo
 Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager, const std::function<bool()> &cancelled) {
     if (!validToken(token) || !date.isValid())
         return {};
+    QElapsedTimer budget;
+    budget.start();
     const auto fetch = [&](const Request &plan) {
-        return cancelled && cancelled() ? Response{} : send(manager, plan, token);
+        return (cancelled && cancelled()) || budget.elapsed() >= 45000 ? Response{} : send(manager, plan, token);
     };
     auto result = read(date, fetch);
     if (result.metrics.value(0).status == Status::Denied)

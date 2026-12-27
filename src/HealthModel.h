@@ -25,7 +25,9 @@ class HealthModel : public QObject {
     Q_PROPERTY(QStringList catalog READ catalog CONSTANT)
 
 public:
+    using Reader = std::function<GoogleHealth::Summary(const QByteArray &, const std::shared_ptr<std::atomic_bool> &)>;
     explicit HealthModel(QObject *parent = nullptr);
+    HealthModel(NativeAccount *account, Reader reader, QObject *parent = nullptr);
     static void seedSession(GoogleHealth::Summary summary);
     bool sessionActive() const;
     QString sessionStatus() const;
@@ -54,7 +56,8 @@ private:
     bool m_demo = false;
     QVariantList m_widgets;
     GoogleHealth::Summary m_summary;
-    NativeAccount m_account;
+    NativeAccount *m_account;
+    Reader m_fetch;
     QFutureWatcher<GoogleHealth::Summary> m_reader;
     QTimer m_refreshTimer;
     QString m_status;

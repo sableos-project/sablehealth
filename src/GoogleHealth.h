@@ -18,6 +18,7 @@ enum class Status { Missing, Available, Held, Denied };
 struct Metric {
     Status status = Status::Missing;
     qint64 value = -1;
+    bool estimated = false;
 };
 struct Summary {
     QDate date;

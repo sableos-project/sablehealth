@@ -190,6 +190,39 @@ private slots:
         QCOMPARE(loop.metrics.value(2).status, Status::Held);
     }
 
+    void sourceSpecificMetricsAndCancellation() {
+        const auto date = civil(Day).value("date");
+        const auto temp = QJsonObject{{"dailySleepTemperatureDerivations",
+            QJsonObject{{"date", date}, {"nightlyTemperatureCelsius", 33.5}, {"baselineTemperatureCelsius", 34.0}}}};
+        QCOMPARE(parse(13, Day, {200, encode({{"dataPoints", QJsonArray{temp}}})}).value, 9950);
+        const auto fitness = QJsonObject{{"dailyVo2Max",
+            QJsonObject{{"date", date}, {"vo2Max", 42.5}, {"estimated", true}}}};
+        const auto metric = parse(15, Day, {200, encode({{"dataPoints", QJsonArray{fitness}}})});
+        QCOMPARE(metric.value, 43);
+        QVERIFY(metric.estimated);
+        FakeManager manager;
+        const auto cancelled = fetchSession(Day, "synthetic.token", manager, [] { return true; });
+        QCOMPARE(manager.calls, 0);
+        QCOMPARE(cancelled.metrics.value(0).status, Status::Held);
+        auto primary = sleepRow(true, Day, "462");
+        auto sleep = primary.value("sleep").toObject();
+        auto summary = sleep.value("summary").toObject();
+        summary["stagesSummary"] = QJsonArray{QJsonObject{{"type", "LIGHT"}, {"minutes", "282"}},
+                                             QJsonObject{{"type", "DEEP"}, {"minutes", "84"}}};
+        sleep["summary"] = summary;
+        auto interval = sleep.value("interval").toObject();
+        auto start = civil(Day.addDays(-1)); start["time"] = QJsonObject{{"hours", 23}, {"minutes", 10}};
+        auto end = civil(Day); end["time"] = QJsonObject{{"hours", 7}, {"minutes", 30}};
+        interval["civilStartTime"] = start; interval["civilEndTime"] = end; sleep["interval"] = interval;
+        primary["sleep"] = sleep;
+        const auto result = read(Day, [&](const Request &plan) {
+            return plan.url.path().contains("/sleep/") ? sleepRows({primary}) : Response{200, "{}"};
+        });
+        QVERIFY(result.descriptions.value(3).contains("LIGHT 282m"));
+        QCOMPARE(result.descriptions.value(10), QString::fromUtf8("23:10 – 07:30"));
+        QVERIFY(result.fetchedAt.isValid());
+    }
+
     void sessionAndTransport() {
         QVERIFY(validToken("synthetic.token-~_"));
         QVERIFY(!validToken({}));
@@ -206,7 +239,7 @@ private slots:
         QVERIFY(!fetchSession(Day, {}, manager).date.isValid());
         QCOMPARE(manager.calls, 0);
         const auto result = fetchSession(Day, "synthetic.token", manager);
-        QCOMPARE(manager.calls, 13);
+        QCOMPARE(manager.calls, 15);
         QCOMPARE(result.metrics.value(0).status, Status::Missing);
         manager.status = 403;
         QCOMPARE(fetchSession(Day, "synthetic.token", manager).metrics.value(1).status, Status::Denied);

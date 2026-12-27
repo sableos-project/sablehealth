@@ -41,6 +41,13 @@ fn spec(id: i32) -> (&'static CStr, &'static CStr, &'static CStr, i32) {
             c"averagePercentage",
             2,
         ),
+        13 => (
+            c"daily-sleep-temperature-derivations",
+            c"dailySleepTemperatureDerivations",
+            c"nightlyTemperatureCelsius",
+            2,
+        ),
+        15 => (c"daily-vo2-max", c"dailyVo2Max", c"vo2Max", 2),
         _ => (c"", c"", c"", -1),
     }
 }

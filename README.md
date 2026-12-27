@@ -14,7 +14,7 @@ Start `./build/sablehealth`, open Sources and choose Connect Google Health. Sele
 
 The developer-only Python launcher is retained as a qualification reference, not the product account flow. Client JSON and tokens never belong in GitHub or diagnostics. Google Account permissions controls remote grant revocation; Disconnect clears this app's local session.
 
-Available mappings include steps, daily average heart rate, sleep duration/stage summaries/schedule, resting heart rate, HRV, moderate+vigorous active minutes, distance, total calories, exercise count, daily respiratory rate, daily SpO₂ and fetch time. The 20-widget catalog is retained. Unsupported or absent fields stay missing. Seven complete daily step/resting-heart-rate values enable history. The legacy illustrative heart-rate-band calculator is ported with golden-vector tests; no maximum is guessed.
+Available mappings include steps, daily average heart rate, sleep duration/stage summaries/schedule, resting heart rate, HRV, moderate+vigorous active minutes, distance, total calories, exercise count, daily respiratory rate, daily SpO₂, temperature difference, VO2 max and fetch time. The 20-widget catalog is retained. Unsupported or absent fields stay missing. Seven complete daily step/resting-heart-rate values enable history. The legacy illustrative heart-rate-band calculator is ported with golden-vector tests; no maximum is guessed.
 
 ## Where builds happen
 GitHub Actions on Ubuntu 24.04 builds and tests the independent Linux x86_64 executable. The workflow stages a development bundle; it is not an ARM64 phone package. Local Linux can run the same CMake/preflight commands. A macOS Qt/Rust developer build is possible from this source but is not qualified by the Linux CI results.

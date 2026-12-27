@@ -16,21 +16,33 @@ QString displayValue(int id, qint64 value) {
     case 8: return QStringLiteral("%1 kcal").arg(value);
     case 11: return QStringLiteral("%1 /min").arg(value);
     case 12: return QStringLiteral("%1%").arg(value);
+    case 13: return QStringLiteral("%1 °F").arg((value - 10000) * 9.0 / 500.0, 0, 'f', 2);
+    case 15: return QStringLiteral("%1 ml/kg/min").arg(value);
     case 7: return QStringLiteral("%1 mi").arg(value / 100.0, 0, 'f', 2);
     default: return QString::number(value);
     }
 }
 }
 
-HealthModel::HealthModel(QObject *parent) : QObject(parent), m_summary(std::exchange(pendingSummary, {})) {
+HealthModel::HealthModel(QObject *parent) : HealthModel(new NativeAccount, {}, parent) {
+    m_account->setParent(this);
+}
+
+HealthModel::HealthModel(NativeAccount *account, Reader reader, QObject *parent)
+    : QObject(parent), m_summary(std::exchange(pendingSummary, {})), m_account(account), m_fetch(std::move(reader)) {
+    if (!m_fetch) {
+        m_fetch = [](const QByteArray &token, const std::shared_ptr<std::atomic_bool> &cancelled) {
+            return GoogleHealth::fetchSession(QDate::currentDate().addDays(-1), token, [cancelled] { return cancelled->load(); });
+        };
+    }
     resetWidgets();
     m_refreshTimer.setInterval(30 * 60 * 1000);
     connect(&m_refreshTimer, &QTimer::timeout, this, &HealthModel::refresh);
-    connect(&m_account, &NativeAccount::authorized, this, [this] {
+    connect(m_account, &NativeAccount::authorized, this, [this] {
         m_refreshTimer.start();
         refresh();
     });
-    connect(&m_account, &NativeAccount::stateChanged, this, [this](const QString &message) {
+    connect(m_account, &NativeAccount::stateChanged, this, [this](const QString &message) {
         ++m_generation;
         m_cancel->store(true);
         m_summary = {};
@@ -39,7 +51,7 @@ HealthModel::HealthModel(QObject *parent) : QObject(parent), m_summary(std::exch
         emit sessionChanged();
     });
     connect(&m_reader, &QFutureWatcher<GoogleHealth::Summary>::finished, this, [this] {
-        if (m_readGeneration == m_generation && m_account.connected()) {
+        if (m_readGeneration == m_generation && m_account->connected()) {
             m_summary = m_reader.result();
             for (const auto &metric : m_summary.metrics) {
                 if (metric.status == GoogleHealth::Status::Denied) {
@@ -55,24 +67,25 @@ HealthModel::HealthModel(QObject *parent) : QObject(parent), m_summary(std::exch
     });
 }
 
-bool HealthModel::busy() const { return m_reader.isRunning() || m_account.pending(); }
-bool HealthModel::connected() const { return m_account.connected(); }
+bool HealthModel::busy() const { return m_reader.isRunning() || m_account->pending(); }
+bool HealthModel::connected() const { return m_account->connected(); }
 
 void HealthModel::connectGoogle(const QUrl &file) {
     clearSession();
-    m_account.authorize(file);
+    m_account->authorize(file);
 }
 
 void HealthModel::refresh() {
     if (!connected() || busy())
         return;
     m_readGeneration = m_generation;
-    auto token = m_account.token();
+    auto token = m_account->token();
     m_cancel = std::make_shared<std::atomic_bool>(false);
     const auto cancelled = m_cancel;
     m_status = QStringLiteral("Refreshing Google Health");
-    m_reader.setFuture(QtConcurrent::run([token, cancelled]() mutable {
-        const auto result = GoogleHealth::fetchSession(QDate::currentDate().addDays(-1), token, [cancelled] { return cancelled->load(); });
+    const auto fetch = m_fetch;
+    m_reader.setFuture(QtConcurrent::run([token, cancelled, fetch]() mutable {
+        const auto result = fetch(token, cancelled);
         token.fill('\0');
         return result;
     }));
@@ -106,7 +119,7 @@ QString HealthModel::sessionStatus() const {
 }
 
 void HealthModel::clearSession() {
-    m_account.disconnectAccount();
+    m_account->disconnectAccount();
     if (sessionActive()) {
         m_summary = {};
         emit sessionChanged();
@@ -159,8 +172,11 @@ QVariantMap HealthModel::metric(int id, bool demoMode, bool live) const {
     switch (metric.status) {
     case Status::Available:
         result["value"] = displayValue(id, metric.value);
-        result["detail"] = id == 1 ? QStringLiteral("Daily average · Google Health")
-                                    : QStringLiteral("Google Health · all sources");
+        result["detail"] = metric.estimated ? QStringLiteral("Provider estimate · Google Health")
+                          : id == 13 ? QStringLiteral("Night minus provider baseline · temperature difference")
+                          : id == 1 ? QStringLiteral("Daily average · Google Health")
+                          : id == 12 ? QStringLiteral("Google Health · UTC date key")
+                                     : QStringLiteral("Google Health · all sources");
         break;
     case Status::Denied: result["detail"] = QStringLiteral("Access not granted or expired"); break;
     case Status::Held: result["detail"] = QStringLiteral("Read incomplete · try again later"); break;

@@ -1,46 +1,58 @@
-# SH-N1 implementation and qualification
+# SH-N1 — Google Health read-only integration
 
-Base: a725175a6d722fd87a6f6f0663a888c16bedfb1a (merged SH-N0 R4).
-Decision: draft candidate; full SH-N1 acceptance remains HOLD.
+Implementation candidate: native account controls, expanded metric catalog, bounded reads and source-aware summaries. Hosted qualification is required for the final commit. Google account and physical-device acceptance remain owner-executed.
 
-## Implemented
-- Desktop system-browser Google OAuth with S256 PKCE, unpredictable state, constant-time state comparison and a bound 127.0.0.1 ephemeral callback.
-- Three exact read-only scopes; unexpected or missing grants fail closed.
-- Session-only token transfer via anonymous stdin, no argv/environment/token files.
-- Native HTTPS transport with manual redirects, no proxy inheritance, 8-second request timeout and 512-KiB response bound.
-- Read-only dailyRollUp POST for steps/distance/heart-rate, GET reconcile for sleep, all-sources selection.
-- Rust validates and normalizes measurements. Distance source millimeters becomes hundredths of US miles.
-- Per-metric denied/missing/held/available states; 401 clears the entire result. Incomplete pages are held, never presented as complete.
-- Primary sleep uses provider mainSleep flag and minutesAsleep; it never sums overlapping raw sessions.
-- Existing dashboard, explicit Demo, source information and Clear session.
+## Architecture
+Rust owns the Google v4 metric/type/field catalog, input limits, missing-value policy, unit normalization and ported analytics. Qt adapts native platform services: cryptographic randomness and SHA256 for PKCE, system browser, localhost callback, HTTPS and JSON envelopes. QML owns rendering and user actions. No independent Bridge, Health Connect, device pairing or cloud backend.
 
-## Deliberate limits and remaining work
-This candidate provides four live metrics, not twenty. Daily average heart rate is labeled as an average. Sleep stages and HRV remain missing. No watch attribution is inferred from the account or phone: all-sources means Google-reconciled data, with device provenance unverified. Last completed day uses the host calendar; provider travel/timezone parity requires live acceptance. Pagination overflow is held rather than automatically followed.
+## Account controls
+Sources provides Connect Google Health, Refresh and Disconnect. Connect selects an owner-supplied Google Desktop OAuth client JSON and opens the system browser after a read-only disclosure. The client must belong to a Cloud project with Google Health API enabled and appropriate consent/test-user configuration.
 
-The interim Python desktop launcher owns OAuth because native browser/key-store integration has not been qualified. Rust currently owns measurement validation, with C++ owning JSON/transport. Full Rust provider architecture, in-app Connect/Refresh, recurring sync, analytics reuse, full metric mapping and persistent credential storage remain outstanding. These are material gaps against the consolidated SH-N1 goal; do not close SH-N1 solely on fixture or CI success.
+Only activity, health-metrics and sleep readonly scopes are accepted. The app binds 127.0.0.1 on a random port, validates callback host/path/state, limits callback headers and duration, uses PKCE, refuses redirects on token exchange, and accepts no missing/unexpected scope. Tokens remain in memory and expire; no refresh token or credential store is used. Disconnect cancels future work, clears local data and invalidates pending results. An already-submitted read may finish, but its results are discarded. Remote grant revocation remains in Google Account permissions. Closing the application clears all session data.
 
-## Validation
-Local Python 3.12: 8 test groups PASS, including a real local callback socket using synthetic authorization data. Static contract PASS. Shell syntax and Python compilation PASS. Native preflight stops at HOLD_MISSING_TOOL=cargo in this workspace. Hosted Rust/Qt, coverage, Sonar and security results must be checked on the published commit. No live Google account or physical phone tests executed.
+Refresh runs after authorization, manually and every 30 minutes while the process is active. It is not an OS background job and does not promise execution while frozen/suspended. The interface remains responsive during reads. Session-only credentials require Connect again after restart.
 
-## Owner acceptance after all CI checks pass
-Use an enabled Google Health API and Desktop client with personal Google account. Launch via README command; consent to read scopes. Check selected date and Google source totals privately. Confirm missing fields stay missing, daily-average label, Demo isolation, Clear session and restart clearing. Deny scope or revoke grant and confirm no fabricated records. Check Apple Watch availability and source provenance from actual responses privately, never upload payloads. Device packaging is deferred to native OS integration.
+## All twenty widget entries
+| ID | Widget | Behavior |
+|---|---|---|
+| 0 | Steps | Daily reconciled count; true zero retained |
+| 1 | Heart rate | Daily average, explicitly labeled |
+| 2 | Sleep duration | Reconciled primary sleep, provider minutesAsleep |
+| 3 | Sleep stages | Provider stage totals as text; no invented segments |
+| 4 | Resting HR | Provider daily resting heart rate |
+| 5 | HRV | Provider daily average RMSSD milliseconds |
+| 6 | Active minutes | Moderate plus vigorous minutes, excludes light |
+| 7 | Distance | Provider millimeters converted to US miles |
+| 8 | Calories | Total calories, not an active-calorie estimate |
+| 9 | Exercise | Count of reconciled sessions on selected day |
+| 10 | Sleep schedule | Provider civil start/end times |
+| 11 | Respiratory rate | Provider daily breaths/minute |
+| 12 | SpO₂ | Provider daily percentage; UTC date key labeled |
+| 13 | Temperature variation | Night minus provider baseline, Fahrenheit difference |
+| 14 | Heart-rate zones | Illustrative calculator in Move; no inferred personal maximum |
+| 15 | Cardio fitness | Provider daily VO2 max; estimates labeled |
+| 16 | Weekly goal | Unavailable without a verified provider goal; no guessed target |
+| 17 | Readiness | Unavailable; no recreated proprietary score |
+| 18 | Personal baseline | Withheld without a validated personal-baseline contract |
+| 19 | Freshness | Fetch time shown separately from selected record date |
 
-## Official contracts reviewed
-- https://developers.google.com/identity/protocols/oauth2/native-app
-- https://developers.google.com/health/scopes
-- https://developers.google.com/health/reference/rest/v4/users.dataTypes.dataPoints/dailyRollUp
-- https://developers.google.com/health/reference/rest/v4/DistanceRollupValue
-- https://developers.google.com/health/reference/rest/v4/HeartRateRollupValue
-- https://developers.google.com/health/data-types/sleep
+Missing fields remain missing. Unknown, malformed, duplicate or incomplete records are held. Independent source attribution says Google Health all sources; the app does not infer Apple Watch/Fitbit identity from an account or phone. Provider API availability and source parity require private live observations. Daily SpO₂ follows its provider UTC date key, which can differ from a sleep wake date.
 
-Rollback: leave draft unmerged and remove the independent build. Existing production data and OS images are unaffected.
+Seven complete daily step/resting-HR values enable history. Partial weeks do not become zero-filled curves. The legacy heart-rate-band calculator is ported from aimindseye/sablehealth HeartRateZone.kt at 6b8dac2d972c27ec8d9df4955b7ccd430f359f3b with golden vectors. It accepts an explicit maximum and optional resting rate; it makes no personalized exercise prescription.
 
+## Resource and privacy limits
+512 KiB per health response, eight pages/200 records per category, repeated-token detection, 8-second request deadline, 45-second scheduling budget per refresh. A final in-flight request can extend the budget by up to its deadline. Large/incomplete results are held rather than presented as complete. No automatic retry loop on rate limits or provider errors. Manual refresh is available. No records, tokens, raw responses or account IDs in logs/CI.
 
-## Consolidation revision
-The current revision replaces the normal Python authorization entry with native Qt system-browser OAuth and in-app Connect/Refresh/Disconnect. Tokens stay in process memory. Session expiry and consent failures clear live data. The 30-minute timer is foreground/session behavior, not an OS background service. Platform I/O remains Qt; Rust owns the provider field catalog, value limits, unit conversion and ported heart-rate-band calculation.
+The original Python authorization launcher is retained only as a development reference. Normal use requires no Python. No persistent health cache or token store is claimed.
 
-Adds daily resting HR, RMSSD HRV, activity, total calories, exercise count, respiration and daily SpO₂; sleep details; bounded pagination (eight pages, 200 rows); complete seven-day step/resting-HR history. Daily oxygen date is the provider's date key and must be compared with live source records during acceptance; it is not relabeled as a sleep wake date. Unsupported temperature variation, fitness, proprietary readiness and goal/personal-baseline widgets stay unavailable. The complete catalog is retained without inventing metrics.
+## Build and delivery
+GitHub Actions Ubuntu 24.04 builds/tests Linux x86_64 and uploads the staged development executable, checksum and coverage evidence after the gates pass. Runtime requires matching Linux Qt libraries; the bundle is not a phone or macOS binary.
 
-The earlier limitation and validation sections above describe the initial 6557be9 candidate. Current revision requires fresh hosted results. Live OAuth, native OS integration and device acceptance still require owner execution. The legacy calculator reference is aimindseye/sablehealth core/HeartRateZone.kt at 6b8dac2d972c27ec8d9df4955b7ccd430f359f3b, with its unchanged golden vectors. This is illustrative arithmetic, not physiological classification of recorded data.
+Local Linux builds use tools/preflight.sh. A macOS developer build may use Qt 6, CMake and Rust but is not qualified by Linux CI. ARM64 phone packaging must use the same Qt/sysroot/cargo-wrapper conventions as SableOS-native, reviewed read-only from apps/games/CMakeLists.txt and native build documentation. Integration into the OS repository remains a separate 1.0 PR; no image rebuild or phone install is performed here.
 
-Build location: GitHub Actions Ubuntu 24.04, Linux x86_64. Build outputs and source packages are independent of SableOS-native; ARM64 native phone packaging uses the OS's Qt/sysroot/cargo wrapper after explicit integration review. Local macOS compilation and ARM64 compatibility are not established by host CI.
+## Acceptance
+Before merge, require exact-source Rust/C++/Python tests, coverage, QML lint/viewport smoke, Sonar, dependency/license and full-history secret scanning. Synthetic native OAuth tests exercise a real local callback with an injected HTTPS response; they do not authenticate a Google account.
+
+Owner tests: configure the Desktop client, Connect, verify date/source values privately, check unsupported metrics, Refresh, denial, expiry, Disconnect, restart clearing, keyboard/touch and all screens. Compare Apple Watch/Fitbit availability only from real provider records. Native OS packaging and physical-device outcomes are distinct from host CI.
+
+Rollback: leave PR unmerged and remove the standalone development build. No sibling repositories, OS images, account settings or physical devices are modified.

@@ -156,7 +156,7 @@ void NativeAccount::receiveCallback() {
         });
         const bool valid = first.size() == 3 && first.first() == "GET" && target.isRelative()
             && target.path() == "/" && correctHost
-            && query.allQueryItemValues("state").size() == 1
+            && !m_state.isEmpty() && query.allQueryItemValues("state").size() == 1
             && query.queryItemValue("state").toLatin1() == m_state;
         socket->write(valid ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 400 Bad Request\r\n");
         socket->write("Content-Type: text/plain\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\nReturn to Sable Health.");
@@ -170,6 +170,8 @@ void NativeAccount::receiveCallback() {
             return;
         }
         m_server.close();
+        m_state.fill('\0');
+        m_state.clear();
         exchange(code);
     });
 }
