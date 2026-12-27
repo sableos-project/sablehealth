@@ -23,7 +23,7 @@ class UiTest final : public QObject {
         m_engine.reset();
         HealthModel::seedSession(std::move(summary));
         m_engine = std::make_unique<QQmlApplicationEngine>();
-        m_engine->load(QUrl::fromLocalFile(QStringLiteral(SABLEHEALTH_QML_PATH)));
+        m_engine->load(QUrl(QStringLiteral("qrc:/qt/qml/Sable/Health/Main.qml")));
         if (m_engine->rootObjects().size() != 1)
             return false;
         m_window = qobject_cast<QQuickWindow *>(m_engine->rootObjects().first());
@@ -40,8 +40,18 @@ class UiTest final : public QObject {
         return QMetaObject::invokeMethod(m_health, "openPage", Q_ARG(QVariant, name));
     }
 
+    static QQuickItem *findItem(QQuickItem *root, const QString &name) {
+        if (root->objectName() == name)
+            return root;
+        for (auto child : root->childItems()) {
+            if (auto found = findItem(child, name))
+                return found;
+        }
+        return nullptr;
+    }
+
     QQuickItem *item(const char *name) {
-        return m_window->findChild<QQuickItem *>(QString::fromLatin1(name));
+        return findItem(m_window->contentItem(), QString::fromLatin1(name));
     }
 
     static QObject *background(QObject *control) {

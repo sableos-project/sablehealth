@@ -108,6 +108,7 @@ Item {
 
     Shortcut {
         sequences: ["Back", "Alt+Left", "Escape"]
+        context: Qt.ApplicationShortcut
         autoRepeat: false
         onActivated: root.handleBack()
     }
