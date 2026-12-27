@@ -27,6 +27,7 @@ class HealthModel : public QObject {
 public:
     using Reader = std::function<GoogleHealth::Summary(const QByteArray &, const std::shared_ptr<std::atomic_bool> &)>;
     explicit HealthModel(QObject *parent = nullptr);
+    ~HealthModel() override;
     HealthModel(NativeAccount *account, Reader reader, QObject *parent = nullptr);
     static void seedSession(GoogleHealth::Summary summary);
     bool sessionActive() const;

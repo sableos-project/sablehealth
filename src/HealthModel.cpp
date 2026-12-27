@@ -67,6 +67,12 @@ HealthModel::HealthModel(NativeAccount *account, Reader reader, QObject *parent)
     });
 }
 
+HealthModel::~HealthModel() {
+    m_cancel->store(true);
+    QObject::disconnect(m_account, nullptr, this, nullptr);
+    m_account->disconnectAccount();
+}
+
 bool HealthModel::busy() const { return m_reader.isRunning() || m_account->pending(); }
 bool HealthModel::connected() const { return m_account->connected(); }
 

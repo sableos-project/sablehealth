@@ -1,3 +1,7 @@
-# Packaging boundary
+# Build and packaging
 
-SH-N0 only installs a standalone development executable through CMake. The manifest is a candidate for eventual shell integration, not an install recipe. No system package, SableOS-native build instructions, device changes, launcher registration or background service now. At 1.0 evaluate native ABI, shared shell module imports, sandbox permissions, signing, immutable release source identity, and upgrade/rollback in an independent OS draft PR. No automated publication.
+GitHub Actions Ubuntu 24.04 produces an independent Linux x86_64 development bundle, after native tests, coverage and Sonar pass. It contains a separate uninstrumented Release executable, README, license, preview manifest, source-commit receipt and SHA256 checksum. Runtime needs the Linux Qt libraries listed in the workflow. GitHub workflow artifacts retain coverage evidence independently.
+
+The source ZIP matches the published PR commit and can be rebuilt on a compatible Linux host. A macOS developer build requires its own Qt/Rust toolchain and acceptance. Neither a Linux host binary nor a macOS binary is an ARM64 Linux phone package.
+
+The current manifest is a shell integration preview. At 1.0, use SableOS-native's pinned Qt/sysroot and cargo cross-wrapper; review Keel/app-runner imports, network/browser permissions, sandbox, identity, signing and rollback in a separate OS PR. Native device images use Alpine/postmarketOS packaging. No OS source, installed app, launcher or image is modified at SH-N1.

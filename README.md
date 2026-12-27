@@ -2,7 +2,7 @@
 
 Version 0.2.0 — SH-N1 implementation candidate. Qualification status is recorded in docs/SH_N1.md.
 
-Independent Rust/Qt/QML viewer for Google Health v4. Read-only access is implemented for the last completed local calendar day: reconciled steps, distance (US miles), daily average heart rate and primary sleep duration. The existing twenty-widget catalog is retained; other measurements remain unavailable. Synthetic Demo data is opt-in and never fills missing live fields.
+Independent Rust/Qt/QML viewer for Google Health v4. Native account controls load read-only activity, sleep and vital summaries for the last completed host-calendar day. The twenty-widget catalog includes explicit unavailable states where no verified provider field exists. Synthetic Demo data is opt-in and never fills missing live fields.
 
 ## Build
 Run `bash tools/preflight.sh` on an Ubuntu development host with the dependencies in .github/workflows/quality.yml.

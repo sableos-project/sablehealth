@@ -225,6 +225,7 @@ private slots:
 
     void sessionAndTransport() {
         QVERIFY(validToken("synthetic.token-~_"));
+        QVERIFY(validToken("opaque.token+/=="));
         QVERIFY(!validToken({}));
         QVERIFY(!validToken("line\nbreak"));
         QVERIFY(!validToken(QByteArray(4097, 'x')));

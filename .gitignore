@@ -16,3 +16,4 @@ __pycache__/
 /.ci-gitleaks-source/
 /client_secret*.json
 /client-*.json
+/build-release/

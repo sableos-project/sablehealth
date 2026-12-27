@@ -291,10 +291,13 @@ Summary read(QDate date, const Fetch &fetch) {
                 if (validStages && !stages.isEmpty())
                     result.descriptions.insert(3, stages.join(QStringLiteral(" · ")));
                 const auto interval = item.value("interval").toObject();
-                const auto start = interval.value("civilStartTime").toObject().value("time").toObject();
-                const auto end = interval.value("civilEndTime").toObject().value("time").toObject();
-                auto time = [](const QJsonObject &value) {
-                    const int hours = value.value("hours").toInt(-1);
+                const auto start = interval.value("civilStartTime").toObject().value("time");
+                const auto end = interval.value("civilEndTime").toObject().value("time");
+                auto time = [](const QJsonValue &input) {
+                    if (!input.isObject())
+                        return QString{};
+                    const auto value = input.toObject();
+                    const int hours = value.value("hours").toInt(0);
                     const int minutes = value.value("minutes").toInt(0);
                     return hours >= 0 && hours < 24 && minutes >= 0 && minutes < 60
                         ? QStringLiteral("%1:%2").arg(hours, 2, 10, QLatin1Char('0')).arg(minutes, 2, 10, QLatin1Char('0')) : QString{};
@@ -318,7 +321,7 @@ bool validToken(const QByteArray &token) {
         return false;
     return std::all_of(token.begin(), token.end(), [](char ch) {
         return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
-               (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.' || ch == '~';
+               (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.' || ch == '~' || ch == '+' || ch == '/' || ch == '=';
     });
 }
 
