@@ -107,7 +107,7 @@ Item {
     }
 
     Shortcut {
-        sequences: [StandardKey.Back, "Escape"]
+        sequences: ["Back", "Alt+Left", "Escape"]
         autoRepeat: false
         onActivated: root.handleBack()
     }
