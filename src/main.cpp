@@ -35,7 +35,7 @@ int main(int argc, char *argv[]) {
         auto token = input.read(4097);
         if (!GoogleHealth::validToken(token))
             return 2;
-        HealthModel::seedSession(GoogleHealth::fetchSession(QDate::currentDate().addDays(-1), token));
+        HealthModel::seedSession(GoogleHealth::fetchSession(QDate::currentDate(), token));
         token.fill('\0');
     }
 

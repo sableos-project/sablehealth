@@ -5,6 +5,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QTimer>
+#include <QElapsedTimer>
 #include <QtTest>
 #include <cstring>
 
@@ -43,7 +44,7 @@ Response sleepRows(const QJsonArray &rows) {
 
 class FakeReply : public QNetworkReply {
 public:
-    FakeReply(const QNetworkRequest &request, QByteArray payload, int status, QObject *parent)
+    FakeReply(const QNetworkRequest &request, QByteArray payload, int status, QObject *parent, int delay = 0, bool transportError = false)
         : QNetworkReply(parent), data(std::move(payload)) {
         setRequest(request);
         setUrl(request.url());
@@ -51,7 +52,11 @@ public:
         open(QIODevice::ReadOnly | QIODevice::Unbuffered);
         if (status == 403)
             setError(QNetworkReply::ContentAccessDenied, QStringLiteral("synthetic"));
-        QTimer::singleShot(0, this, [this] {
+        else if (transportError)
+            setError(QNetworkReply::ConnectionRefusedError, QStringLiteral("synthetic"));
+        QTimer::singleShot(delay, this, [this] {
+            if (isFinished())
+                return;
             emit readyRead();
             if (!isFinished()) {
                 setFinished(true);
@@ -83,7 +88,12 @@ public:
     int calls = 0;
     int status = 200;
     int denyAt = 0;
+    int delay = 0;
+    int active = 0;
+    int peak = 0;
+    bool transportError = false;
     QByteArray payload = "{}";
+    std::function<Response(const QNetworkRequest &, const QByteArray &)> handler;
 protected:
     QNetworkReply *createRequest(Operation operation, const QNetworkRequest &request, QIODevice *outgoing) override {
         ++calls;
@@ -92,7 +102,13 @@ protected:
         Q_ASSERT(request.rawHeader("Authorization") == "Bearer synthetic.token");
         Q_ASSERT(request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt() == QNetworkRequest::ManualRedirectPolicy);
         Q_ASSERT(operation == (outgoing ? PostOperation : GetOperation));
-        return new FakeReply(request, payload, calls == denyAt ? 401 : status, this);
+        const auto response = handler ? handler(request, outgoing ? outgoing->readAll() : QByteArray{})
+                                      : Response{calls == denyAt ? 401 : status, payload};
+        auto *reply = new FakeReply(request, response.body, response.status, this, delay, transportError);
+        ++active;
+        peak = qMax(peak, active);
+        connect(reply, &QNetworkReply::finished, this, [this] { --active; });
+        return reply;
     }
 };
 }
@@ -168,7 +184,7 @@ private slots:
             QCOMPARE(parse(item.first, Day, {200, encode({{"dataPoints", QJsonArray{item.second}}})}).status, Status::Available);
             QCOMPARE(parse(item.first, Day, {200, encode({{"dataPoints", QJsonArray{item.second, item.second}}})}).status, Status::Held);
             QCOMPARE(parse(item.first, Day.addDays(1), {200, encode({{"dataPoints", QJsonArray{item.second}}})}).status, Status::Held);
-            QVERIFY(request(item.first, Day).url.path().endsWith("/dataPoints"));
+            QVERIFY(request(item.first, Day).url.path().endsWith("/dataPoints:reconcile"));
         }
         auto active = bucket("activeMinutes", "activeMinutesRollupByActivityLevel", QJsonArray{
             QJsonObject{{"activityLevel", "LIGHT"}, {"activeMinutesSum", "10"}},
@@ -208,7 +224,7 @@ private slots:
         manager.payload = rollup({bucket("steps", "countSum", "7420")}).body;
         manager.denyAt = 14;
         const auto revokedInHistory = fetchSession(Day, "synthetic.token", manager);
-        QCOMPARE(manager.calls, 14);
+        QVERIFY(manager.calls >= 14 && manager.calls <= 15);
         QCOMPARE(revokedInHistory.metrics.value(0).status, Status::Denied);
         QVERIFY(!revokedInHistory.fetchedAt.isValid());
         auto primary = sleepRow(true, Day, "462");
@@ -256,6 +272,124 @@ private slots:
         manager.status = 200;
         manager.payload = QByteArray(524289, 'x');
         QCOMPARE(fetchSession(Day, "synthetic.token", manager).metrics.value(7).status, Status::Held);
+    }
+
+    void physicalSleepAndWakeDate() {
+        auto main = sleepRow(true, Day, "462");
+        auto sleep = main.value("sleep").toObject();
+        const auto physical = QJsonObject{{"startTime", "2026-12-25T03:10:00Z"}, {"startUtcOffset", "-18000s"},
+                                          {"endTime", "2026-12-25T12:30:00Z"}, {"endUtcOffset", "-18000s"}};
+        sleep["interval"] = physical;
+        main["sleep"] = sleep;
+        QCOMPARE(parse(2, Day, sleepRows({main})).value, 462);
+        QCOMPARE(parse(2, Day.addDays(-1), sleepRows({main})).status, Status::Held);
+        const auto result = read(Day, [&](const Request &request) {
+            return request.url.path().contains("/sleep/") ? sleepRows({main}) : Response{200, "{}"};
+        });
+        QCOMPARE(result.descriptions.value(10), QString::fromUtf8("22:10 – 07:30"));
+        auto changed = physical;
+        changed["endTime"] = "2026-12-26T02:00:00Z";
+        sleep["interval"] = changed; main["sleep"] = sleep;
+        QCOMPARE(parse(2, Day, sleepRows({main})).value, 462); // UTC next day, local wake still selected day.
+        for (const auto offset : {"", "99999s", "1.5s", "invalid"}) {
+            changed["endUtcOffset"] = offset;
+            sleep["interval"] = changed; main["sleep"] = sleep;
+            QCOMPARE(parse(2, Day, sleepRows({main})).status, Status::Held);
+        }
+        changed = physical; changed["endTime"] = "2026-12-25T12:30:00";
+        sleep["interval"] = changed; main["sleep"] = sleep;
+        QCOMPARE(parse(2, Day, sleepRows({main})).status, Status::Held); // No implicit host timezone.
+        changed = physical; changed["endTime"] = "not-a-dateZ";
+        sleep["interval"] = changed; main["sleep"] = sleep;
+        QCOMPARE(parse(2, Day, sleepRows({main})).status, Status::Held);
+        for (const auto &time : {QJsonValue("invalid"), QJsonValue(QJsonObject{{"hours", 25}}),
+                                 QJsonValue(QJsonObject{{"minutes", 1.5}})}) {
+            auto end = civil(Day); end["time"] = time;
+            changed = physical; changed["civilEndTime"] = end;
+            sleep["interval"] = changed; main["sleep"] = sleep;
+            QCOMPARE(parse(2, Day, sleepRows({main})).status, Status::Held);
+        }
+    }
+
+    void boundedParallelRefreshAndHistory() {
+        FakeManager manager;
+        manager.delay = 5;
+        int stepRanges = 0;
+        int restingRanges = 0;
+        manager.handler = [&](const QNetworkRequest &request, const QByteArray &body) {
+            const auto path = request.url().path();
+            const auto range = QJsonDocument::fromJson(body).object().value("range").toObject();
+            if (path.contains("/steps/") && range.value("start") == civil(Day.addDays(-6))) {
+                ++stepRanges;
+                QJsonArray rows;
+                for (int i = 6; i >= 0; --i) {
+                    auto row = bucket("steps", "countSum", QString::number(1000 + i));
+                    row["civilStartTime"] = civil(Day.addDays(-i));
+                    row["civilEndTime"] = civil(Day.addDays(-i + 1));
+                    rows.append(row);
+                }
+                return rollup(rows);
+            }
+            if (path.contains("/daily-resting-heart-rate/") && request.url().query().contains(Day.addDays(-6).toString(Qt::ISODate))) {
+                ++restingRanges;
+                QJsonArray rows;
+                for (int i = 0; i < 7; ++i)
+                    rows.append(QJsonObject{{"dailyRestingHeartRate", QJsonObject{
+                        {"date", civil(Day.addDays(-i)).value("date")}, {"beatsPerMinute", "63"}}}});
+                return Response{200, encode({{"dataPoints", rows}})};
+            }
+            return Response{200, "{}"};
+        };
+        const auto result = fetchSession(Day, "synthetic.token", manager);
+        QCOMPARE(manager.calls, 15); // Thirteen categories, two range reads; no per-day history loop.
+        QCOMPARE(manager.peak, 3);
+        QCOMPARE(manager.active, 0);
+        QCOMPARE(stepRanges, 1);
+        QCOMPARE(restingRanges, 1);
+        QCOMPARE(result.history.value(0).size(), 7);
+        QCOMPARE(result.history.value(1).size(), 7);
+        QCOMPARE(result.requestCount, 15);
+        QVERIFY(!result.incomplete);
+    }
+
+    void timeoutBudgetCancellationAndPrivateDiagnostics() {
+        FakeManager manager;
+        manager.delay = 50;
+        auto result = fetchSession(Day, "synthetic.token", manager, {}, {5, 1000});
+        QCOMPARE(result.metrics.value(0).issue, Issue::Timeout);
+        QVERIFY(result.incomplete);
+        QVERIFY(issueText(result.metrics.value(0)).contains("timed out"));
+        QVERIFY(manager.peak <= 3);
+        FakeManager budget;
+        budget.delay = 100;
+        result = fetchSession(Day, "synthetic.token", budget, {}, {100, 15});
+        QCOMPARE(result.metrics.value(0).issue, Issue::TimeLimit);
+        QVERIFY(budget.calls <= 3);
+        QVERIFY(result.elapsedMs < 500);
+        FakeManager cancel;
+        cancel.delay = 200;
+        QElapsedTimer clock; clock.start();
+        result = fetchSession(Day, "synthetic.token", cancel, [&] { return clock.elapsed() >= 5; }, {500, 1000});
+        QCOMPARE(result.metrics.value(0).issue, Issue::Cancelled);
+        QCOMPARE(cancel.active, 0);
+        for (int status : {400, 429, 500}) {
+            const auto metric = parse(2, Day, {status, "private-response-must-not-be-displayed"});
+            QVERIFY(!issueText(metric).contains("private-response"));
+            QVERIFY(!issueText(metric).isEmpty());
+        }
+        QVERIFY(issueText({Status::Held, -1, false, Issue::InvalidResponse}).contains("could not"));
+        QVERIFY(issueText({Status::Held, -1, false, Issue::Incomplete}).contains("incomplete"));
+        QVERIFY(issueText({Status::Held, -1, false, Issue::Network}).contains("Network"));
+        QVERIFY(issueText({Status::Held, -1, false, Issue::TimeLimit}).contains("time limit"));
+        QVERIFY(!fetchSession(Day, "synthetic.token", cancel, {}, {0, 100}).date.isValid());
+        QVERIFY(!fetchSession(Day, "synthetic.token", cancel, {}, {8001, 45001}).date.isValid());
+        QVERIFY(!fetchSession(Day, "synthetic.token", cancel, {}, {10, 45001}).date.isValid());
+        FakeManager offline;
+        offline.status = 0;
+        QCOMPARE(fetchSession(Day, "synthetic.token", offline).metrics.value(0).issue, Issue::Network);
+        offline.status = 200;
+        offline.transportError = true;
+        QCOMPARE(fetchSession(Day, "synthetic.token", offline).metrics.value(0).issue, Issue::Network);
     }
 };
 

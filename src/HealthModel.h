@@ -4,6 +4,7 @@
 #include "GoogleHealth.h"
 #include "NativeAccount.h"
 #include <QFutureWatcher>
+#include <QElapsedTimer>
 #include <QTimer>
 #include <atomic>
 #include <memory>
@@ -24,9 +25,11 @@ class HealthModel : public QObject {
     Q_PROPERTY(QVariantList dashboardSlots READ dashboardSlots NOTIFY dashboardSlotsChanged)
     Q_PROPERTY(QStringList catalog READ catalog CONSTANT)
     Q_PROPERTY(QString defaultGoogleClientPath READ defaultGoogleClientPath CONSTANT)
+    Q_PROPERTY(int recordDayOffset READ recordDayOffset WRITE setRecordDayOffset NOTIFY recordDayChanged)
+    Q_PROPERTY(QString recordDate READ recordDate NOTIFY recordDayChanged)
 
 public:
-    using Reader = std::function<GoogleHealth::Summary(const QByteArray &, const std::shared_ptr<std::atomic_bool> &)>;
+    using Reader = std::function<GoogleHealth::Summary(QDate, const QByteArray &, const std::shared_ptr<std::atomic_bool> &)>;
     explicit HealthModel(QObject *parent = nullptr);
     ~HealthModel() override;
     HealthModel(NativeAccount *account, Reader reader, QObject *parent = nullptr);
@@ -37,6 +40,9 @@ public:
     Q_INVOKABLE void connectGoogle(const QUrl &file);
     Q_INVOKABLE void connectGooglePath(const QString &path);
     QString defaultGoogleClientPath() const;
+    int recordDayOffset() const { return m_dayOffset; }
+    QString recordDate() const;
+    void setRecordDayOffset(int offset);
     Q_INVOKABLE void refresh();
     Q_INVOKABLE QVariantList heartRateZones(int maximum, int resting) const;
     bool busy() const;
@@ -47,6 +53,7 @@ public:
     QStringList catalog() const;
     Q_INVOKABLE QVariantMap metric(int id, bool demoMode, bool live = true) const;
     Q_INVOKABLE QVariantList history(int series, bool demoMode) const;
+    Q_INVOKABLE bool historyStale(int series) const { return m_summary.staleHistory.contains(series); }
     Q_INVOKABLE QVariantList sleepSegments(bool demoMode) const;
     Q_INVOKABLE bool saveWidgets(const QVariantList &selection);
     Q_INVOKABLE void resetWidgets();
@@ -55,16 +62,22 @@ signals:
     void demoChanged();
     void sessionChanged();
     void dashboardSlotsChanged();
+    void recordDayChanged();
 
 private:
     bool m_demo = false;
+    bool m_reading = false;
     QVariantList m_widgets;
     GoogleHealth::Summary m_summary;
     NativeAccount *m_account;
     Reader m_fetch;
     QFutureWatcher<GoogleHealth::Summary> m_reader;
     QTimer m_refreshTimer;
+    QTimer m_progressTimer;
+    QElapsedTimer m_elapsed;
+    int m_dayOffset = 0;
     QString m_status;
+    QString m_syncSummary;
     std::shared_ptr<std::atomic_bool> m_cancel = std::make_shared<std::atomic_bool>(true);
     quint64 m_generation = 0;
     quint64 m_readGeneration = 0;

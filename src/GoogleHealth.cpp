@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "GoogleHealth.h"
+#include "GoogleTransport.h"
+#include <QRegularExpression>
 #include "Core.h"
 #include <QEventLoop>
 #include <QElapsedTimer>
@@ -37,6 +39,41 @@ bool sameDay(const QJsonValue &value, QDate date) {
     return value.toObject().value("date").toObject() == civil(date).value("date").toObject();
 }
 
+QDateTime civilSessionTime(const QJsonObject &object) {
+    const auto date = object.value("date").toObject();
+    const auto timeValue = object.value("time");
+    if (!timeValue.isUndefined() && !timeValue.isObject())
+        return {};
+    const auto time = timeValue.toObject();
+    QJsonArray fields{date.value("year"), date.value("month"), date.value("day")};
+    for (const auto &value : time)
+        fields.append(value);
+    for (const auto &value : fields)
+        if (!value.isDouble() || value.toDouble() != value.toInt())
+            return {};
+    return {QDate(date.value("year").toInt(), date.value("month").toInt(), date.value("day").toInt()),
+            QTime(time.value("hours").toInt(), time.value("minutes").toInt(), time.value("seconds").toInt()), Qt::UTC};
+}
+
+// Convert instants with the provider's offset, never the phone's timezone.
+QDateTime sessionTime(const QJsonObject &interval, const QString &edge) {
+    const auto civilValue = interval.value(edge == "start" ? "civilStartTime" : "civilEndTime");
+    if (!civilValue.isUndefined())
+        return civilSessionTime(civilValue.toObject());
+    const auto physical = interval.value(edge + "Time").toString();
+    const auto offset = interval.value(edge + "UtcOffset").toString();
+    static const QRegularExpression timestamp(QStringLiteral("(Z|[+-][0-9]{2}:[0-9]{2})$"));
+    static const QRegularExpression duration(QStringLiteral("^-?[0-9]{1,5}s$"));
+    const int seconds = offset.chopped(1).toInt();
+    if (!timestamp.match(physical).hasMatch() || !duration.match(offset).hasMatch() || qAbs(seconds) > 64800)
+        return {};
+    const auto instant = QDateTime::fromString(physical, Qt::ISODateWithMs);
+    if (!instant.isValid())
+        return {};
+    const auto wall = instant.toUTC().addSecs(seconds);
+    return {wall.date(), wall.time(), Qt::UTC};
+}
+
 bool midnight(const QJsonValue &value, QDate date) {
     if (!sameDay(value, date))
         return false;
@@ -59,9 +96,9 @@ Metric normalized(int id, const QJsonValue &value) {
     const double number = floating ? value.toDouble(std::numeric_limits<double>::quiet_NaN())
                                   : value.toString().toLongLong(&ok);
     if (!floating && !ok)
-        return {Status::Held, -1};
+        return {Status::Held, -1, false, Issue::InvalidResponse};
     const auto parsed = sh_summary_value(id, number);
-    return parsed < 0 ? Metric{Status::Held, -1} : Metric{Status::Available, parsed};
+    return parsed < 0 ? Metric{Status::Held, -1, false, Issue::InvalidResponse} : Metric{Status::Available, parsed};
 }
 
 Metric rollup(int id, QDate date, const QJsonArray &rows) {
@@ -70,17 +107,17 @@ Metric rollup(int id, QDate date, const QJsonArray &rows) {
     const auto row = rows.first().toObject();
     if (rows.size() != 1 || !midnight(row.value("civilStartTime"), date)
         || !midnight(row.value("civilEndTime"), date.addDays(1)))
-        return {Status::Held, -1};
+        return {Status::Held, -1, false, Issue::InvalidResponse};
     const auto spec = Specs.value(id);
     const auto group = row.value(spec.group);
     if (!group.isUndefined() && !group.isObject())
-        return {Status::Held, -1};
+        return {Status::Held, -1, false, Issue::InvalidResponse};
     if (id == 6) {
         const auto levels = group.toObject().value(spec.field);
         if (levels.isUndefined())
             return {};
         if (!levels.isArray())
-            return {Status::Held, -1};
+            return {Status::Held, -1, false, Issue::InvalidResponse};
         qint64 total = 0;
         QSet<QString> seen;
         for (const auto &entry : levels.toArray()) {
@@ -89,7 +126,7 @@ Metric rollup(int id, QDate date, const QJsonArray &rows) {
             const auto count = normalized(6, row.value("activeMinutesSum"));
             if (count.status != Status::Available || seen.contains(level)
                 || !QStringList{"LIGHT", "MODERATE", "VIGOROUS"}.contains(level))
-                return {Status::Held, -1};
+                return {Status::Held, -1, false, Issue::InvalidResponse};
             seen.insert(level);
             if (level != "LIGHT")
                 total += count.value;
@@ -104,12 +141,12 @@ Metric sleep(QDate date, const QJsonArray &rows) {
     bool found = false;
     for (const auto &row : rows) {
         const auto item = row.toObject().value("sleep").toObject();
-        if (!sameDay(item.value("interval").toObject().value("civilEndTime"), date))
-            return {Status::Held, -1};
+        if (sessionTime(item.value("interval").toObject(), "end").date() != date)
+            return {Status::Held, -1, false, Issue::InvalidResponse};
         if (!item.value("metadata").toObject().value("mainSleep").toBool())
             continue;
         if (found)
-            return {Status::Held, -1};
+            return {Status::Held, -1, false, Issue::InvalidResponse};
         found = true;
         result = normalized(2, item.value("summary").toObject().value("minutesAsleep"));
     }
@@ -120,18 +157,18 @@ Metric daily(int id, QDate date, const QJsonArray &rows) {
     if (rows.isEmpty())
         return {};
     if (rows.size() != 1)
-        return {Status::Held, -1};
+        return {Status::Held, -1, false, Issue::InvalidResponse};
     const auto spec = Specs.value(id);
     const auto row = rows.first().toObject().value(spec.group).toObject();
     if (row.value("date").toObject() != civil(date).value("date").toObject())
-        return {Status::Held, -1};
+        return {Status::Held, -1, false, Issue::InvalidResponse};
     if (id == 13) {
         const auto nightly = row.value("nightlyTemperatureCelsius");
         const auto baseline = row.value("baselineTemperatureCelsius");
         if (nightly.isUndefined() || baseline.isUndefined())
             return {};
         if (!nightly.isDouble() || !baseline.isDouble())
-            return {Status::Held, -1};
+            return {Status::Held, -1, false, Issue::InvalidResponse};
         return normalized(13, nightly.toDouble() - baseline.toDouble());
     }
     auto result = normalized(id, row.value(spec.field));
@@ -139,32 +176,82 @@ Metric daily(int id, QDate date, const QJsonArray &rows) {
     return result;
 }
 
-Response send(QNetworkAccessManager &manager, const Request &plan, const QByteArray &token) {
-    QNetworkRequest req(plan.url);
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    req.setRawHeader("Authorization", "Bearer " + token);
-    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-    auto *reply = plan.body.isEmpty() ? manager.get(req) : manager.post(req, plan.body);
-    reply->setReadBufferSize(MaxBody + 1);
-    QEventLoop loop;
-    QTimer deadline;
-    deadline.setSingleShot(true);
-    QByteArray body;
-    QObject::connect(reply, &QNetworkReply::readyRead, &loop, [&] {
-        body += reply->readAll();
-        if (body.size() > MaxBody)
-            reply->abort();
-    });
-    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-    QObject::connect(&deadline, &QTimer::timeout, reply, &QNetworkReply::abort);
-    deadline.start(8000);
-    if (!reply->isFinished())
-        loop.exec();
-    body += reply->readAll();
-    const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    const bool complete = reply->error() == QNetworkReply::NoError && body.size() <= MaxBody;
-    reply->deleteLater();
-    return {complete || status == 401 || status == 403 ? status : 0, complete ? body : QByteArray{}};
+Response collect(Request plan, const Fetch &fetch, const char *key) {
+    QJsonArray combined;
+    QSet<QString> seen;
+    for (int page = 0; page < 8; ++page) {
+        auto response = fetch(plan);
+        if (response.status != 200 || response.issue != Issue::None)
+            return response;
+        const auto doc = QJsonDocument::fromJson(response.body);
+        const auto object = doc.object();
+        const auto rows = object.value(key);
+        const auto next = object.value("nextPageToken");
+        if (!doc.isObject() || (!rows.isUndefined() && !rows.isArray()))
+            return {0, {}, Issue::InvalidResponse};
+        for (const auto &row : rows.toArray())
+            combined.append(row);
+        if (combined.size() > 200 || (!next.isUndefined() && !next.isString()))
+            return {0, {}, Issue::Incomplete};
+        const auto token = next.toString();
+        if (token.isEmpty())
+            return {200, QJsonDocument(QJsonObject{{key, combined}}).toJson(QJsonDocument::Compact)};
+        if (token.size() > 2048 || seen.contains(token))
+            return {0, {}, Issue::Incomplete};
+        seen.insert(token);
+        if (plan.body.isEmpty()) {
+            QUrlQuery query(plan.url);
+            query.removeAllQueryItems("pageToken");
+            query.addQueryItem("pageToken", token);
+            plan.url.setQuery(query);
+        } else {
+            auto body = QJsonDocument::fromJson(plan.body).object();
+            body["pageToken"] = token;
+            plan.body = QJsonDocument(body).toJson(QJsonDocument::Compact);
+        }
+    }
+    return {0, {}, Issue::Incomplete};
+}
+
+Request historyRequest(int id, QDate date) {
+    auto plan = request(id, date);
+    if (id == 0) {
+        auto body = QJsonDocument::fromJson(plan.body).object();
+        body["range"] = QJsonObject{{"start", civil(date.addDays(-6))}, {"end", civil(date.addDays(1))}};
+        body["pageSize"] = 7;
+        plan.body = QJsonDocument(body).toJson(QJsonDocument::Compact);
+    } else {
+        QUrlQuery query(plan.url);
+        query.removeAllQueryItems("filter");
+        query.addQueryItem("filter", QStringLiteral("daily_resting_heart_rate.date >= \"%1\" AND daily_resting_heart_rate.date < \"%2\"")
+                           .arg(date.addDays(-6).toString(Qt::ISODate), date.addDays(1).toString(Qt::ISODate)));
+        plan.url.setQuery(query);
+    }
+    return plan;
+}
+
+struct HistoryResult { QList<qint64> values; bool failed = false; };
+HistoryResult historyValues(int id, QDate date, const Response &response) {
+    if (response.status != 200 || response.issue != Issue::None)
+        return {{}, true};
+    const auto key = id == 0 ? "rollupDataPoints" : "dataPoints";
+    const auto rows = QJsonDocument::fromJson(response.body).object().value(key).toArray();
+    QMap<QDate, qint64> values;
+    for (const auto &row : rows) {
+        const auto value = id == 0 ? row.toObject().value("civilStartTime").toObject().value("date")
+                                  : row.toObject().value("dailyRestingHeartRate").toObject().value("date");
+        const auto object = value.toObject();
+        const QDate day(object.value("year").toInt(), object.value("month").toInt(), object.value("day").toInt());
+        const auto metric = parse(id, day, {200, QJsonDocument(QJsonObject{{key, QJsonArray{row}}}).toJson(QJsonDocument::Compact)});
+        if (!day.isValid() || day < date.addDays(-6) || day > date || values.contains(day) || metric.status == Status::Held)
+            return {{}, true};
+        if (metric.status != Status::Available)
+            return {};
+        values.insert(day, metric.value);
+    }
+    if (values.size() != 7)
+        return {};
+    return {values.values(), false};
 }
 } // namespace
 
@@ -174,7 +261,7 @@ Request request(int id, QDate date) {
     const auto path = Base + QString::fromLatin1(Specs.value(id).type) + "/dataPoints:";
     const int kind = sh_provider_kind(id);
     if (kind != 0) {
-        QUrl url(kind == 2 ? path.chopped(1) : path + "reconcile");
+        QUrl url(path + "reconcile");
         QUrlQuery query;
         query.addQueryItem("dataSourceFamily", Family);
         query.addQueryItem("pageSize", kind == 2 ? "10" : "25");
@@ -190,28 +277,48 @@ Request request(int id, QDate date) {
     return {QUrl(path + "dailyRollUp"), QJsonDocument(body).toJson(QJsonDocument::Compact)};
 }
 
+QString issueText(const Metric &metric) {
+    switch (metric.issue) {
+    case Issue::Timeout: return QStringLiteral("Request timed out · Sync again");
+    case Issue::TimeLimit: return QStringLiteral("Sync time limit reached · Sync again");
+    case Issue::Cancelled: return QStringLiteral("Sync cancelled");
+    case Issue::Network: return QStringLiteral("Network request failed · Sync again");
+    case Issue::Http:
+        if (metric.httpStatus == 429)
+            return QStringLiteral("Google rate limit · Try later");
+        return QStringLiteral("Google request failed · HTTP %1").arg(metric.httpStatus);
+    case Issue::InvalidResponse: return QStringLiteral("Google response could not be read");
+    case Issue::Incomplete: return QStringLiteral("Google results incomplete · Sync again");
+    case Issue::None: return QStringLiteral("Read incomplete · try again later");
+    }
+    return {};
+}
+
 Metric parse(int id, QDate date, const Response &response) {
     if (response.status == 401 || response.status == 403)
         return {Status::Denied, -1};
-    if (response.status != 200 || response.body.size() > MaxBody || !Specs.contains(id) || !date.isValid())
-        return {Status::Held, -1};
+    if (response.issue != Issue::None || response.status != 200)
+        return {Status::Held, -1, false, response.issue != Issue::None ? response.issue
+                : response.status ? Issue::Http : Issue::Network, response.status};
+    if (response.body.size() > MaxBody || !Specs.contains(id) || !date.isValid())
+        return {Status::Held, -1, false, Issue::InvalidResponse};
     const auto doc = QJsonDocument::fromJson(response.body);
     if (!doc.isObject())
-        return {Status::Held, -1};
+        return {Status::Held, -1, false, Issue::InvalidResponse};
     const auto object = doc.object();
     const auto token = object.value("nextPageToken");
     if (!token.isUndefined() && (!token.isString() || !token.toString().isEmpty()))
-        return {Status::Held, -1}; // Never present partial pages as complete.
+        return {Status::Held, -1, false, Issue::InvalidResponse}; // Never present partial pages as complete.
     const auto key = sh_provider_kind(id) == 0 ? "rollupDataPoints" : "dataPoints";
     const auto rows = object.value(key);
     if (!rows.isUndefined() && !rows.isArray())
-        return {Status::Held, -1};
+        return {Status::Held, -1, false, Issue::InvalidResponse};
     if (id == 2)
         return sleep(date, rows.toArray());
     if (id == 9) {
         for (const auto &row : rows.toArray()) {
-            if (!sameDay(row.toObject().value("exercise").toObject().value("interval").toObject().value("civilStartTime"), date))
-                return {Status::Held, -1};
+            if (sessionTime(row.toObject().value("exercise").toObject().value("interval").toObject(), "start").date() != date)
+                return {Status::Held, -1, false, Issue::InvalidResponse};
         }
         return rows.toArray().isEmpty() ? Metric{} : normalized(9, QString::number(rows.toArray().size()));
     }
@@ -221,52 +328,19 @@ Metric parse(int id, QDate date, const Response &response) {
 Summary read(QDate date, const Fetch &fetch) {
     Summary result{date, {}};
     for (const auto id : Specs.keys()) {
-        auto plan = request(id, date);
-        auto response = fetch(plan);
-        QJsonArray combined;
-        QSet<QString> seenTokens;
-        const auto key = sh_provider_kind(id) == 0 ? "rollupDataPoints" : "dataPoints";
-        for (int page = 0; page < 8 && response.status == 200; ++page) {
-            auto object = QJsonDocument::fromJson(response.body).object();
-            const auto next = object.value("nextPageToken");
-            const auto rows = object.value(key);
-            if (!object.isEmpty() && (rows.isUndefined() || rows.isArray())) {
-                for (const auto &row : rows.toArray())
-                    combined.append(row);
-            } else {
-                break;
-            }
-            if (combined.size() > 200 || (!next.isUndefined() && !next.isString())) {
-                response.status = 0;
-                break;
-            }
-            const auto token = next.toString();
-            if (token.isEmpty()) {
-                response.body = QJsonDocument(QJsonObject{{key, combined}}).toJson(QJsonDocument::Compact);
-                break;
-            }
-            if (token.size() > 2048 || seenTokens.contains(token) || page == 7)
-                break;
-            seenTokens.insert(token);
-            if (plan.body.isEmpty()) {
-                QUrlQuery query(plan.url);
-                query.removeAllQueryItems("pageToken");
-                query.addQueryItem("pageToken", token);
-                plan.url.setQuery(query);
-            } else {
-                auto body = QJsonDocument::fromJson(plan.body).object();
-                body["pageToken"] = token;
-                plan.body = QJsonDocument(body).toJson(QJsonDocument::Compact);
-            }
-            response = fetch(plan);
-        }
-        if (response.status == 401) {
+        const auto response = collect(request(id, date), fetch, sh_provider_kind(id) == 0 ? "rollupDataPoints" : "dataPoints");
+        if (response.status == 401 || response.status == 403) {
             result.metrics.clear();
             for (const auto key : Specs.keys())
                 result.metrics.insert(key, {Status::Denied, -1});
             break;
         }
-        result.metrics.insert(id, parse(id, date, response));
+        auto metric = parse(id, date, response);
+        if (metric.status == Status::Available)
+            metric.fetchedAt = QDateTime::currentDateTimeUtc();
+        if (metric.status == Status::Held)
+            result.incomplete = true;
+        result.metrics.insert(id, metric);
         if (id == 2 && result.metrics.value(id).status == Status::Available) {
             const auto rows = QJsonDocument::fromJson(response.body).object().value("dataPoints").toArray();
             for (const auto &row : rows) {
@@ -291,19 +365,10 @@ Summary read(QDate date, const Fetch &fetch) {
                 if (validStages && !stages.isEmpty())
                     result.descriptions.insert(3, stages.join(QStringLiteral(" · ")));
                 const auto interval = item.value("interval").toObject();
-                const auto start = interval.value("civilStartTime").toObject().value("time");
-                const auto end = interval.value("civilEndTime").toObject().value("time");
-                auto time = [](const QJsonValue &input) {
-                    if (!input.isObject())
-                        return QString{};
-                    const auto value = input.toObject();
-                    const int hours = value.value("hours").toInt(0);
-                    const int minutes = value.value("minutes").toInt(0);
-                    return hours >= 0 && hours < 24 && minutes >= 0 && minutes < 60
-                        ? QStringLiteral("%1:%2").arg(hours, 2, 10, QLatin1Char('0')).arg(minutes, 2, 10, QLatin1Char('0')) : QString{};
-                };
-                if (!time(start).isEmpty() && !time(end).isEmpty())
-                    result.descriptions.insert(10, time(start) + " – " + time(end));
+                const auto start = sessionTime(interval, "start");
+                const auto end = sessionTime(interval, "end");
+                if (start.isValid() && end.isValid())
+                    result.descriptions.insert(10, start.time().toString("HH:mm") + " – " + end.time().toString("HH:mm"));
             }
         }
     }
@@ -336,38 +401,43 @@ Summary fetchSession(QDate date, const QByteArray &token, const std::function<bo
 }
 
 Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager, const std::function<bool()> &cancelled) {
-    if (!validToken(token) || !date.isValid())
+    return fetchSession(date, token, manager, cancelled, {});
+}
+
+Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager,
+                     const std::function<bool()> &cancelled, ReadLimits limits) {
+    if (!validToken(token) || !date.isValid() || limits.requestMs < 1 || limits.requestMs > 8000
+        || limits.totalMs < 1 || limits.totalMs > 45000)
         return {};
-    QElapsedTimer budget;
-    budget.start();
-    const auto fetch = [&](const Request &plan) {
-        return (cancelled && cancelled()) || budget.elapsed() >= 45000 ? Response{} : send(manager, plan, token);
-    };
+    Transport transport(manager, token, cancelled, limits);
+    QList<Request> plans;
+    for (const auto id : Specs.keys())
+        plans.append(request(id, date));
+    plans.append(historyRequest(0, date));
+    plans.append(historyRequest(4, date));
+    transport.preload(plans);
+    const auto fetch = [&](const Request &plan) { return transport.fetch(plan); };
     auto result = read(date, fetch);
-    if (result.metrics.value(0).status == Status::Denied)
-        return result;
     for (const auto id : {0, 4}) {
-        QList<qint64> values;
-        for (int day = 6; day >= 0; --day) {
-            const auto target = date.addDays(-day);
-            const auto metric = day == 0 ? result.metrics.value(id) : parse(id, target, fetch(request(id, target)));
-            if (metric.status == Status::Denied) {
-                for (auto &entry : result.metrics)
-                    entry = {Status::Denied, -1};
-                result.history.clear();
-                result.descriptions.clear();
-                result.fetchedAt = {};
-                return result;
-            }
-            if (metric.status != Status::Available) {
-                values.clear();
-                break;
-            }
-            values.append(metric.value);
+        const auto response = collect(historyRequest(id, date), fetch, id == 0 ? "rollupDataPoints" : "dataPoints");
+        if (response.status == 401 || response.status == 403) {
+            for (auto &entry : result.metrics)
+                entry = {Status::Denied, -1};
+            result.history.clear();
+            result.descriptions.clear();
+            result.fetchedAt = {};
+            break;
         }
-        if (values.size() == 7)
-            result.history.insert(id == 0 ? 0 : 1, values);
+        const auto history = historyValues(id, date, response);
+        if (history.values.size() == 7)
+            result.history.insert(id == 0 ? 0 : 1, history.values);
+        else if (history.failed) {
+            result.incompleteHistory.insert(id == 0 ? 0 : 1);
+            result.incomplete = true;
+        }
     }
+    result.elapsedMs = transport.elapsedMs();
+    result.requestCount = transport.requestCount();
     return result;
 }
 } // namespace GoogleHealth

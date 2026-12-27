@@ -165,6 +165,24 @@ private slots:
         QTRY_COMPARE(backgroundColor(maximum), QColor("#141414"));
     }
 
+    void recordDayChoices() {
+        QVERIFY(page("Sources"));
+        QCOMPARE(m_model->recordDayOffset(), 0);
+        auto yesterday = item("recordDay1");
+        auto today = item("recordDay0");
+        QVERIFY(yesterday && today);
+        yesterday->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_window, Qt::Key_Return);
+        QTRY_COMPARE(m_model->recordDayOffset(), 1);
+        QVERIFY(yesterday->property("selected").toBool());
+        today->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_window, Qt::Key_Space);
+        QTRY_COMPARE(m_model->recordDayOffset(), 0);
+        QVERIFY(today->property("selected").toBool());
+        QVERIFY(!m_model->busy());
+        QVERIFY(snapshot("sources-today-synthetic"));
+    }
+
     void clientPanel_data() {
         QTest::addColumn<QSize>("size");
         QTest::addColumn<QString>("appearance");

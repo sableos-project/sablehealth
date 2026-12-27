@@ -13,6 +13,7 @@ Rectangle {
     required property color ink
     required property color secondary
     readonly property var samples: HealthModel.sessionActive ? HealthModel.history(series, demo) : HealthModel.history(series, demo)
+    readonly property bool stale: HealthModel.sessionActive && HealthModel.historyStale(series)
     readonly property real lowerBound: series === 0 || samples.length !== 7 ? 0 : Math.max(0, Math.min.apply(null, samples) - 5)
     readonly property real upperBound: samples.length !== 7 ? 1 : Math.max(lowerBound + 1, Math.max.apply(null, samples) + (series === 0 ? 0 : 5))
     implicitHeight: body.implicitHeight + 24
@@ -96,7 +97,9 @@ Rectangle {
             objectName: "historyValues"
             visible: chart.samples.length === 7
             width: body.width
-            text: (chart.demo ? qsTr("Demo · oldest to newest: ") : qsTr("Google Health · oldest to newest: ")) + chart.samples.join(" · ")
+            text: (chart.demo ? qsTr("Demo · oldest to newest: ") :
+                   chart.stale ? qsTr("Google Health · previous sync · oldest to newest: ") :
+                                 qsTr("Google Health · oldest to newest: ")) + chart.samples.join(" · ")
             color: chart.secondary
             wrapMode: Text.WordWrap
         }

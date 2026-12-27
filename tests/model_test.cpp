@@ -104,7 +104,7 @@ private slots:
         Manager manager;
         QUrl auth;
         NativeAccount account(&manager, [&](const QUrl &url) { auth = url; return true; });
-        HealthModel model(&account, [](const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
+        HealthModel model(&account, [](QDate, const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
             return GoogleHealth::Summary{};
         });
         QCOMPARE(model.defaultGoogleClientPath(),
@@ -143,7 +143,7 @@ private slots:
         QUrl auth;
         NativeAccount account(&manager, [&](const QUrl &url) { auth = url; return true; });
         int reads = 0;
-        HealthModel model(&account, [&](const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
+        HealthModel model(&account, [&](QDate, const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
             ++reads;
             return GoogleHealth::Summary{};
         });
@@ -175,7 +175,7 @@ private slots:
         std::atomic_bool denied{false};
         std::atomic_bool block{false};
         QSemaphore gate;
-        HealthModel model(&account, [&](const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
+        HealthModel model(&account, [&](QDate, const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
             reads.fetch_add(1);
             if (block.load())
                 gate.tryAcquire(1, 5000);
@@ -222,6 +222,89 @@ private slots:
         gate.release();
         QTRY_VERIFY(!model.busy() && model.sessionActive());
         QVERIFY(reads.load() >= 5);
+        model.clearSession();
+        QVERIFY(!model.sessionActive());
+    }
+
+    void todayAndYesterday() {
+        HealthModel model;
+        QCOMPARE(model.recordDayOffset(), 0);
+        QCOMPARE(model.recordDate(), QDate::currentDate().toString(Qt::ISODate));
+        QSignalSpy changed(&model, &HealthModel::recordDayChanged);
+        model.setRecordDayOffset(-1);
+        model.setRecordDayOffset(2);
+        QCOMPARE(changed.count(), 0);
+        model.setRecordDayOffset(1);
+        QCOMPARE(model.recordDate(), QDate::currentDate().addDays(-1).toString(Qt::ISODate));
+        QCOMPARE(changed.count(), 1);
+        model.setRecordDayOffset(1);
+        QCOMPARE(changed.count(), 1);
+        model.setRecordDayOffset(0);
+        QCOMPARE(model.recordDate(), QDate::currentDate().toString(Qt::ISODate));
+        QVERIFY(!model.busy());
+    }
+
+    void partialRefreshKeepsOnlyExplicitlyStaleSameDayValues() {
+        Manager manager;
+        QUrl auth;
+        NativeAccount account(&manager, [&](const QUrl &url) { auth = url; return true; });
+        std::atomic_int mode{0};
+        HealthModel model(&account, [&](QDate date, const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
+            GoogleHealth::Summary result{date, {}};
+            result.elapsedMs = 250;
+            if (mode.load() == 0) {
+                result.metrics[0] = {GoogleHealth::Status::Available, 1234};
+                result.metrics[2] = {GoogleHealth::Status::Available, 462};
+                result.fetchedAt = QDateTime::currentDateTimeUtc();
+                result.metrics[0].fetchedAt = result.fetchedAt;
+                result.metrics[2].fetchedAt = result.fetchedAt;
+                result.history[0] = {1, 2, 3, 4, 5, 6, 7};
+                result.descriptions[3] = "LIGHT 282m";
+                result.descriptions[10] = "23:10 – 07:30";
+            } else if (mode.load() == 1) {
+                result.metrics[0] = {GoogleHealth::Status::Held, -1, false, GoogleHealth::Issue::TimeLimit};
+                result.metrics[2] = {GoogleHealth::Status::Held, -1, false, GoogleHealth::Issue::Http, 400};
+                result.incomplete = true;
+                result.incompleteHistory.insert(0);
+            } else {
+                result.metrics[0] = {};
+                result.metrics[2] = {};
+            }
+            return result;
+        });
+        QTemporaryFile client;
+        QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}");
+        client.flush();
+        model.connectGoogle(QUrl::fromLocalFile(client.fileName()));
+        callback(auth, "code=synthetic");
+        QTRY_VERIFY(model.connected() && !model.busy());
+        QVERIFY(model.sessionStatus().contains(QDate::currentDate().toString(Qt::ISODate)));
+        QCOMPARE(model.metric(0, false).value("value").toString(), QStringLiteral("1234"));
+        mode.store(1);
+        model.refresh();
+        QTRY_VERIFY(!model.busy());
+        QVERIFY(model.sessionStatus().contains("Partial sync"));
+        QCOMPARE(model.metric(0, false).value("value").toString(), QStringLiteral("1234"));
+        QVERIFY(model.metric(0, false).value("detail").toString().contains("Previous reading"));
+        QVERIFY(model.metric(3, false).value("detail").toString().contains("HTTP 400"));
+        QVERIFY(model.metric(10, false).value("detail").toString().contains("Previous reading"));
+        QVERIFY(model.historyStale(0));
+        QCOMPARE(model.history(0, false).size(), 7);
+        mode.store(2);
+        model.refresh();
+        QTRY_VERIFY(!model.busy());
+        QCOMPARE(model.metric(0, false).value("value").toString(), QString::fromUtf8("—"));
+        QVERIFY(model.history(0, false).isEmpty());
+        mode.store(0);
+        model.refresh();
+        QTRY_VERIFY(!model.busy());
+        mode.store(1);
+        model.setRecordDayOffset(1);
+        QTRY_VERIFY(!model.busy());
+        QVERIFY(model.sessionStatus().contains(QDate::currentDate().addDays(-1).toString(Qt::ISODate)));
+        QCOMPARE(model.metric(0, false).value("value").toString(), QString::fromUtf8("—"));
+        QVERIFY(!model.historyStale(0));
         model.clearSession();
         QVERIFY(!model.sessionActive());
     }

@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QJsonObject>
 #include <QMap>
+#include <QSet>
 #include <QList>
 #include <QString>
 #include <QUrl>
@@ -15,10 +16,15 @@ class QNetworkAccessManager;
 
 namespace GoogleHealth {
 enum class Status { Missing, Available, Held, Denied };
+enum class Issue { None, Timeout, TimeLimit, Cancelled, Network, Http, InvalidResponse, Incomplete };
 struct Metric {
     Status status = Status::Missing;
     qint64 value = -1;
     bool estimated = false;
+    Issue issue = Issue::None;
+    int httpStatus = 0;
+    bool stale = false;
+    QDateTime fetchedAt;
 };
 struct Summary {
     QDate date;
@@ -26,6 +32,11 @@ struct Summary {
     QMap<int, QString> descriptions;
     QMap<int, QList<qint64>> history;
     QDateTime fetchedAt;
+    qint64 elapsedMs = 0;
+    int requestCount = 0;
+    bool incomplete = false;
+    QSet<int> incompleteHistory;
+    QSet<int> staleHistory;
 };
 struct Request {
     QUrl url;
@@ -34,7 +45,9 @@ struct Request {
 struct Response {
     int status = 0;
     QByteArray body;
+    Issue issue = Issue::None;
 };
+struct ReadLimits { int requestMs = 8000; int totalMs = 45000; };
 using Fetch = std::function<Response(const Request &)>;
 Request request(int id, QDate date);
 Metric parse(int id, QDate date, const Response &response);
@@ -42,5 +55,8 @@ Summary read(QDate date, const Fetch &fetch);
 Summary fetchSession(QDate date, const QByteArray &token);
 Summary fetchSession(QDate date, const QByteArray &token, const std::function<bool()> &cancelled);
 Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager, const std::function<bool()> &cancelled = {});
+Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager,
+                     const std::function<bool()> &cancelled, ReadLimits limits);
+QString issueText(const Metric &metric);
 bool validToken(const QByteArray &token);
 }

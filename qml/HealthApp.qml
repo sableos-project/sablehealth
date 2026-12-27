@@ -284,7 +284,7 @@ Item {
                         }
                         Label {
                             width: sourceColumn.width
-                            text: qsTr("Read-only Google Health session. Last completed calendar day; all available sources. Device-specific attribution is not yet verified. Refreshes while open; no device pairing.")
+                            text: qsTr("Read-only Google Health session. Selected record day; all available sources. Device-specific attribution is not yet verified. Refreshes while open; no device pairing.")
                             color: root.secondaryColor
                             wrapMode: Text.WordWrap
                         }
@@ -293,6 +293,31 @@ Item {
                             text: qsTr("Reads activity, heart metrics and sleep. Google controls consent. Your session is kept only until you close the app.")
                             color: root.secondaryColor
                             wrapMode: Text.WordWrap
+                        }
+                        Label {
+                            width: parent.width
+                            text: qsTr("Record date: ") + HealthModel.recordDate + qsTr(" · Sleep uses its wake date. Today's activity is still in progress.")
+                            color: root.secondaryColor
+                            wrapMode: Text.WordWrap
+                        }
+                        Row {
+                            width: parent.width
+                            spacing: 6
+                            Repeater {
+                                model: [qsTr("Today"), qsTr("Yesterday")]
+                                ActionButton {
+                                    required property string modelData
+                                    required property int index
+                                    objectName: "recordDay" + index
+                                    width: Math.max(48, (sourceColumn.width - 6) / 2)
+                                    text: modelData
+                                    selected: HealthModel.recordDayOffset === index
+                                    ink: root.inkColor
+                                    surface: root.surfaceColor
+                                    accent: root.accentColor
+                                    onClicked: HealthModel.recordDayOffset = index
+                                }
+                            }
                         }
                         ActionButton {
                             id: connectGoogleButton
@@ -363,7 +388,8 @@ Item {
                         }
                         ActionButton {
                             visible: HealthModel.connected
-                            text: HealthModel.busy ? qsTr("Refreshing…") : qsTr("Refresh")
+                            objectName: "syncNowButton"
+                            text: HealthModel.busy ? qsTr("Syncing…") : qsTr("Sync now")
                             enabled: !HealthModel.busy
                             ink: root.inkColor
                             surface: root.surfaceColor
