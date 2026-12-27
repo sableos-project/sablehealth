@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "HealthModel.h"
 #include <QDir>
+#include <QFont>
 #include <QGuiApplication>
 #include <QImage>
 #include <QJSValue>
