@@ -79,6 +79,104 @@ private slots:
         QTest::qWait(30);
         QVERIFY(!account.connected());
     }
+
+    void linkedProfileIsRequiredBeforeConnected() {
+        Manager manager;
+        manager.identityDelay = 10000;
+        QUrl url;
+        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        QTemporaryFile client;
+        QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}");
+        client.flush();
+        QSignalSpy authorized(&account, &NativeAccount::authorized);
+        account.authorize(QUrl::fromLocalFile(client.fileName()));
+        callback(url, "code=synthetic");
+        QTRY_COMPARE(manager.identityCalls, 1);
+        QVERIFY(account.pending());
+        QVERIFY(!account.connected());
+        QVERIFY(account.token().isEmpty());
+        QCOMPARE(authorized.count(), 0);
+        QVERIFY(manager.identityReply);
+        manager.identityReply->deliver();
+        QTRY_COMPARE(authorized.count(), 1);
+        QVERIFY(account.connected());
+        QVERIFY(!account.pending());
+        QCOMPARE(manager.calls, 1);
+    }
+
+    void invalidIdentity_data() {
+        QTest::addColumn<int>("status");
+        QTest::addColumn<QByteArray>("body");
+        QTest::addColumn<QString>("message");
+        QTest::newRow("unlinked") << 400 << QByteArray("{\"error\":{\"details\":[{\"reason\":\"ACCOUNT_NOT_LINKED\"}]}}") << QString("Link this personal account");
+        for (const int status : {401, 403, 500, 302})
+            QTest::newRow(qPrintable(QString::number(status))) << status << QByteArray("{}") << QString("could not be verified");
+        for (const auto &body : {QByteArray("{}"), QByteArray("not-json"), QByteArray("{\"healthUserId\":\"bad/id\"}"),
+                                 QByteArray("{\"healthUserId\":\"") + QByteArray(64, 'x') + "\"}"})
+            QTest::newRow(body.constData()) << 200 << body << QString("could not be verified");
+        QTest::newRow("size-limit") << 200 << QByteArray(16385, 'x') << QString("safe limit");
+    }
+
+    void invalidIdentity() {
+        QFETCH(int, status);
+        QFETCH(QByteArray, body);
+        QFETCH(QString, message);
+        Manager manager;
+        manager.identityStatus = status;
+        manager.identity = body;
+        QUrl url;
+        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        QTemporaryFile client;
+        QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}");
+        client.flush();
+        QSignalSpy authorized(&account, &NativeAccount::authorized);
+        QSignalSpy state(&account, &NativeAccount::stateChanged);
+        account.authorize(QUrl::fromLocalFile(client.fileName()));
+        callback(url, "code=synthetic");
+        QTRY_VERIFY(!account.pending());
+        QCOMPARE(manager.identityCalls, 1);
+        QVERIFY(!account.connected());
+        QVERIFY(account.token().isEmpty());
+        QCOMPARE(authorized.count(), 0);
+        QVERIFY(state.last().first().toString().contains(message));
+    }
+
+    void disconnectOrExpiryDiscardsPendingIdentity_data() {
+        QTest::addColumn<bool>("expire");
+        QTest::newRow("disconnect") << false;
+        QTest::newRow("expiry") << true;
+    }
+
+    void disconnectOrExpiryDiscardsPendingIdentity() {
+        QFETCH(bool, expire);
+        Manager manager;
+        manager.identityDelay = 10000;
+        if (expire) {
+            auto token = QJsonDocument::fromJson(tokenBody()).object();
+            token["expires_in"] = 1;
+            manager.body = QJsonDocument(token).toJson();
+        }
+        QUrl url;
+        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        QTemporaryFile client;
+        QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}");
+        client.flush();
+        QSignalSpy authorized(&account, &NativeAccount::authorized);
+        account.authorize(QUrl::fromLocalFile(client.fileName()));
+        callback(url, "code=synthetic");
+        QTRY_COMPARE(manager.identityCalls, 1);
+        if (!expire)
+            account.disconnectAccount();
+        QTRY_VERIFY(!account.pending());
+        QVERIFY(manager.identityReply);
+        manager.identityReply->deliver();
+        QVERIFY(!account.connected());
+        QVERIFY(account.token().isEmpty());
+        QCOMPARE(authorized.count(), 0);
+    }
 };
 QTEST_GUILESS_MAIN(NativeAccountTest)
 #include "native_account_test.moc"

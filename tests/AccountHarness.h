@@ -4,6 +4,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
+#include <QPointer>
 #include <QTcpSocket>
 #include <QTemporaryFile>
 #include <QUrlQuery>
@@ -18,10 +19,18 @@ QByteArray tokenBody() {
 class Reply final : public QNetworkReply {
 public:
     QByteArray data;
-    explicit Reply(QByteArray body, QObject *parent) : QNetworkReply(parent), data(std::move(body)) {
-        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, 200);
+    explicit Reply(QByteArray body, QObject *parent, int status = 200, int delay = 0)
+        : QNetworkReply(parent), data(std::move(body)) {
+        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, status);
+        if (status >= 400)
+            setError(ContentAccessDenied, "synthetic");
         open(QIODevice::ReadOnly | QIODevice::Unbuffered);
-        QTimer::singleShot(0, this, [this] { emit readyRead(); setFinished(true); emit finished(); });
+        QTimer::singleShot(delay, this, [this] { deliver(); });
+    }
+    void deliver() {
+        if (isFinished()) return;
+        emit readyRead();
+        if (!isFinished()) { setFinished(true); emit finished(); }
     }
     void abort() override { setError(OperationCanceledError, "synthetic"); setFinished(true); emit finished(); }
     qint64 bytesAvailable() const override { return data.size() + QNetworkReply::bytesAvailable(); }
@@ -36,7 +45,21 @@ public:
     QByteArray body = tokenBody();
     QByteArray lastForm;
     int calls = 0;
+    QByteArray identity = "{\"name\":\"users/me/identity\",\"healthUserId\":\"synthetic-health-id\"}";
+    int identityStatus = 200;
+    int identityDelay = 0;
+    int identityCalls = 0;
+    QPointer<Reply> identityReply;
     QNetworkReply *createRequest(Operation operation, const QNetworkRequest &request, QIODevice *data) override {
+        if (operation == GetOperation) {
+            ++identityCalls;
+            Q_ASSERT(request.url().toString() == "https://health.googleapis.com/v4/users/me/identity");
+            Q_ASSERT(request.rawHeader("Authorization") == "Bearer synthetic.token");
+            Q_ASSERT(!data);
+            Q_ASSERT(request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt() == QNetworkRequest::ManualRedirectPolicy);
+            identityReply = new Reply(identity, this, identityStatus, identityDelay);
+            return identityReply;
+        }
         ++calls;
         Q_ASSERT(operation == PostOperation);
         Q_ASSERT(request.url().toString() == "https://oauth2.googleapis.com/token");

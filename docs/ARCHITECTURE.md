@@ -11,6 +11,8 @@ Source references: [legacy Android](https://github.com/aimindseye/sablehealth/tr
 ## SH-N1
 Native Sources controls → Qt system-browser OAuth with PKCE → session-only bearer → bounded Qt HTTPS/JSON adapter → Rust metric catalog and normalization → HealthModel → existing QML.
 
+The OAuth bearer remains a private candidate until a bounded Google Health identity GET confirms a linked profile. Only then is the account connected and HealthModel starts summary/history reads. Profile IDs are not retained. Failed or stale verification clears the candidate and exposes a fixed diagnostic, with no health reads. The developer stdin-to-SSH credential helper is provisioning only and is not part of the product's normal account flow.
+
 Rust owns field mappings, limits, units and ported analytics. Qt owns operating-system/browser/network event handling. No token crosses the QML boundary. QtConcurrent keeps the UI responsive; generation invalidation and cancellation prevent disconnected reads from reappearing. The 30-minute timer refreshes an active process and is not an OS background job. See SH_N1.md for exact metrics, missing-data policies, live acceptance and build boundaries.
 
 The standalone ARM64 build reuses ai-g732's immutable SableOS-native Docker SDK image. It mounts this app's clean source read-only and one fresh work directory, without mounting the OS checkout or calling OS build/flash scripts. The SDK supplies a matching Alpine Rust/target pair and host/target Qt tools. A successful cross-build establishes compilation and ELF ABI only; shell integration and each phone's runtime acceptance remain separately reviewed.

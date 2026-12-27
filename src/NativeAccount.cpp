@@ -9,11 +9,13 @@
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QSet>
 #include <QTcpSocket>
 #include <QUrlQuery>
 #include <algorithm>
 #include <memory>
+#include <utility>
 
 namespace {
 QByteArray randomText() {
@@ -73,7 +75,7 @@ void NativeAccount::disconnectAccount() {
     m_server.close();
     m_deadline.stop();
     m_expiry.stop();
-    for (auto *buffer : {&m_client, &m_secret, &m_state, &m_verifier, &m_token}) {
+    for (auto *buffer : {&m_client, &m_secret, &m_state, &m_verifier, &m_token, &m_candidate}) {
         buffer->fill('\0');
         buffer->clear();
     }
@@ -189,6 +191,27 @@ void NativeAccount::exchange(const QByteArray &code) {
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
     const auto encoded = fields.query(QUrl::FullyEncoded).replace(QChar(0x2b), QStringLiteral("%2B"));
     auto *reply = m_network->post(request, encoded.toUtf8());
+    readReply(reply, [this](QNetworkReply *response, const QByteArray &body) {
+        const auto token = acceptedToken(body);
+        const auto expiry = QJsonDocument::fromJson(body).object().value("expires_in").toInt();
+        if (response->error() != QNetworkReply::NoError
+            || response->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200
+            || token.isEmpty() || expiry < 1 || expiry > 86400) {
+            fail(QStringLiteral("Authorization failed · Check Google account permissions"));
+            return;
+        }
+        m_candidate = token;
+        m_verifier.fill('\0');
+        m_verifier.clear();
+        m_secret.fill('\0');
+        m_secret.clear();
+        m_expiry.start(expiry * 1000);
+        checkIdentity();
+    });
+}
+
+void NativeAccount::readReply(QNetworkReply *reply,
+                              std::function<void(QNetworkReply *, const QByteArray &)> complete) {
     reply->setReadBufferSize(16385);
     auto body = std::make_shared<QByteArray>();
     const auto generation = m_generation;
@@ -197,26 +220,41 @@ void NativeAccount::exchange(const QByteArray &code) {
         if (body->size() > 16384)
             reply->abort();
     });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, body, generation] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, body, generation, complete = std::move(complete)] {
         reply->deleteLater();
-        if (generation != m_generation)
-            return;
         body->append(reply->readAll());
-        m_deadline.stop();
-        const auto token = acceptedToken(*body);
-        const auto expiry = QJsonDocument::fromJson(*body).object().value("expires_in").toInt();
-        if (reply->error() != QNetworkReply::NoError
-            || reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200
-            || token.isEmpty() || expiry < 1 || expiry > 86400) {
-            fail(QStringLiteral("Authorization failed · Check Google account permissions"));
+        if (generation == m_generation) {
+            if (body->size() > 16384)
+                fail(QStringLiteral("Google response exceeded the safe limit"));
+            else
+                complete(reply, *body);
+        }
+        body->fill('\0');
+        body->clear();
+    });
+}
+
+void NativeAccount::checkIdentity() {
+    QNetworkRequest request(QUrl(QStringLiteral("https://health.googleapis.com/v4/users/me/identity")));
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setTransferTimeout(15000);
+    request.setRawHeader("Authorization", "Bearer " + m_candidate);
+    request.setRawHeader("Accept", "application/json");
+    auto *reply = m_network->get(request);
+    readReply(reply, [this](QNetworkReply *response, const QByteArray &body) {
+        const auto status = response->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status == 400 && body.contains("ACCOUNT_NOT_LINKED")) {
+            fail(QStringLiteral("Link this personal account in the Google Health app, then Connect again"));
             return;
         }
-        m_token = token;
-        m_verifier.fill('\0');
-        m_verifier.clear();
-        m_secret.fill('\0');
-        m_secret.clear();
-        m_expiry.start(expiry * 1000);
+        const auto id = QJsonDocument::fromJson(body).object().value("healthUserId").toString();
+        static const QRegularExpression identifier(QStringLiteral("^[A-Za-z0-9-]{1,63}$"));
+        if (response->error() != QNetworkReply::NoError || status != 200 || !identifier.match(id).hasMatch()) {
+            fail(QStringLiteral("Google Health account could not be verified · Check API access and permissions"));
+            return;
+        }
+        m_token = std::move(m_candidate);
+        m_deadline.stop();
         emit authorized();
     });
 }

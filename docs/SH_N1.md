@@ -12,6 +12,10 @@ Only activity, health-metrics and sleep readonly scopes are accepted. The app bi
 
 Refresh runs after authorization, manually and every 30 minutes while the process is active. It is not an OS background job and does not promise execution while frozen/suspended. The interface remains responsive during reads. Session-only credentials require Connect again after restart.
 
+Before authorization is reported complete, GET users/me/identity confirms a linked Google Health profile. This follows [Google's setup contract](https://developers.google.com/health/setup) and [getIdentity reference](https://developers.google.com/health/reference/rest/v4/users/getIdentity), reviewed 2026-12-27. A valid OAuth token alone does not establish profile availability. Identity responses are bounded, not logged or stored, and cannot reactivate a disconnected/expired session. No health reader starts on a failed profile check. The existing read-only scopes cover it. Starting Connect leaves synthetic Demo so errors remain visible. The qualification-only Python authorization launcher is a historical reference; use the native account flow for live tests.
+
+The owner's client JSON may be provisioned from the Mac through ai-g732 using tools/provision_google_client.py --stage and stdin redirection. No file is created on ai-g732; the phone user receives Documents/SableHealth/google-health-desktop.json at 0600 under a 0700 folder. Schema validation, exact transfer, no-clobber/symlink boundaries and redacted diagnostics have dedicated tests. A staging receipt does not prove the Google Cloud API, consent test-user configuration, Desktop client registration or account linkage. Those require private owner checks and the native Google flow.
+
 ## All twenty widget entries
 | ID | Widget | Behavior |
 |---|---|---|

@@ -83,6 +83,7 @@ bool HealthModel::connected() const { return m_account->connected(); }
 
 void HealthModel::connectGoogle(const QUrl &file) {
     clearSession();
+    setDemo(false);
     m_account->authorize(file);
 }
 

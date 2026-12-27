@@ -7,6 +7,8 @@
 #include <QUrl>
 #include <functional>
 
+class QNetworkReply;
+
 // Qt platform adapter. Credentials never enter QML properties, logs or storage.
 class NativeAccount final : public QObject {
     Q_OBJECT
@@ -31,10 +33,12 @@ private:
     QTcpServer m_server;
     QTimer m_deadline;
     QTimer m_expiry;
-    QByteArray m_client, m_secret, m_state, m_verifier, m_token;
+    QByteArray m_client, m_secret, m_state, m_verifier, m_token, m_candidate;
     QString m_redirect;
     quint64 m_generation = 0;
     void receiveCallback();
     void exchange(const QByteArray &code);
+    void checkIdentity();
+    void readReply(QNetworkReply *reply, std::function<void(QNetworkReply *, const QByteArray &)> complete);
     void fail(const QString &message);
 };

@@ -96,6 +96,32 @@ private slots:
         model.clearSession();
     }
 
+    void unlinkedAccountDoesNotReadHealthData() {
+        Manager manager;
+        manager.identityStatus = 400;
+        manager.identity = "{\"error\":{\"details\":[{\"reason\":\"ACCOUNT_NOT_LINKED\"}]}}";
+        QUrl auth;
+        NativeAccount account(&manager, [&](const QUrl &url) { auth = url; return true; });
+        int reads = 0;
+        HealthModel model(&account, [&](const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
+            ++reads;
+            return GoogleHealth::Summary{};
+        });
+        QTemporaryFile client;
+        QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}");
+        client.flush();
+        model.setDemo(true);
+        model.connectGoogle(QUrl::fromLocalFile(client.fileName()));
+        QVERIFY(!model.demo());
+        callback(auth, "code=synthetic");
+        QTRY_VERIFY(!model.busy());
+        QVERIFY(!model.connected());
+        QVERIFY(!model.sessionActive());
+        QVERIFY(model.sessionStatus().contains("Link this personal account"));
+        QCOMPARE(reads, 0);
+    }
+
     void asynchronousRefreshAndDisconnect() {
         Manager manager;
         QUrl auth;
