@@ -23,6 +23,7 @@ class HealthModel : public QObject {
     Q_PROPERTY(bool demo READ demo WRITE setDemo NOTIFY demoChanged)
     Q_PROPERTY(QVariantList dashboardSlots READ dashboardSlots NOTIFY dashboardSlotsChanged)
     Q_PROPERTY(QStringList catalog READ catalog CONSTANT)
+    Q_PROPERTY(QString defaultGoogleClientPath READ defaultGoogleClientPath CONSTANT)
 
 public:
     using Reader = std::function<GoogleHealth::Summary(const QByteArray &, const std::shared_ptr<std::atomic_bool> &)>;
@@ -34,6 +35,8 @@ public:
     QString sessionStatus() const;
     Q_INVOKABLE void clearSession();
     Q_INVOKABLE void connectGoogle(const QUrl &file);
+    Q_INVOKABLE void connectGooglePath(const QString &path);
+    QString defaultGoogleClientPath() const;
     Q_INVOKABLE void refresh();
     Q_INVOKABLE QVariantList heartRateZones(int maximum, int resting) const;
     bool busy() const;

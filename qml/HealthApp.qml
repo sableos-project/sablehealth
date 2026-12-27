@@ -2,7 +2,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Dialogs
 import Sable.Health
 
 Item {
@@ -10,6 +9,7 @@ Item {
     objectName: "healthApp"
     property string appearance: "System"
     property string page: "Dashboard"
+    readonly property string pageTitle: googleClient.visible ? qsTr("Connect Google Health") : page
     property var draftWidgets: [0, 1, 3, 5]
     property string selectionMessage: ""
     readonly property bool dark: appearance === "Dark" ||
@@ -26,6 +26,7 @@ Item {
         page === "Vitals" ? [1, 4, 5, 11, 12, 13, 15] : []
 
     function openPage(name) {
+        googleClient.visible = false
         if (name === "Settings") {
             const saved = HealthModel.dashboardSlots
             draftWidgets = [saved[0], saved[1], saved[2], saved[3]]
@@ -42,9 +43,14 @@ Item {
         selectionMessage = ""
     }
 
+    function openGoogleClient() {
+        googleClient.visible = true
+        clientPath.forceActiveFocus(Qt.TabFocusReason)
+    }
+
     function handleBack() {
         if (googleClient.visible) {
-            googleClient.close()
+            googleClient.visible = false
             return true
         }
         for (let i = 0; i < widgetPickers.count; ++i) {
@@ -89,14 +95,11 @@ Item {
         if (step < 1 || step >= pages.length)
             return false
         openPage(pages[step])
+        if (step === 6) {
+            openGoogleClient()
+            return googleClient.visible && clientPath.text.length > 0 && HealthModel.demo
+        }
         return page === pages[step] && HealthModel.demo
-    }
-
-    FileDialog {
-        id: googleClient
-        title: qsTr("Choose your Google Desktop OAuth client")
-        nameFilters: ["JSON files (*.json)"]
-        onAccepted: HealthModel.connectGoogle(selectedFile)
     }
 
     SystemPalette { id: systemColors }
@@ -292,13 +295,71 @@ Item {
                             wrapMode: Text.WordWrap
                         }
                         ActionButton {
-                            visible: !HealthModel.connected
+                            id: connectGoogleButton
+                            objectName: "connectGoogleButton"
+                            visible: !HealthModel.connected && !googleClient.visible
                             text: HealthModel.busy ? qsTr("Connecting…") : qsTr("Connect Google Health")
                             enabled: !HealthModel.busy
                             ink: root.inkColor
                             surface: root.surfaceColor
                             accent: root.accentColor
-                            onClicked: googleClient.open()
+                            onClicked: root.openGoogleClient()
+                        }
+                        Column {
+                            id: googleClient
+                            objectName: "googleClientPanel"
+                            visible: false
+                            width: sourceColumn.width
+                            spacing: 6
+                            Label {
+                                text: qsTr("Google Desktop client file")
+                                color: root.inkColor
+                            }
+                            TextField {
+                                id: clientPath
+                                objectName: "googleClientPath"
+                                width: parent.width
+                                implicitHeight: 48
+                                text: HealthModel.defaultGoogleClientPath
+                                maximumLength: 4096
+                                selectByMouse: true
+                                Accessible.name: qsTr("Google Desktop client file path")
+                            }
+                            Label {
+                                width: parent.width
+                                text: qsTr("Use the saved client file or enter its full path. Continue opens Google sign-in in your browser.")
+                                color: root.secondaryColor
+                                wrapMode: Text.WordWrap
+                            }
+                            Row {
+                                width: parent.width
+                                spacing: 6
+                                ActionButton {
+                                    objectName: "continueGoogleButton"
+                                    width: Math.max(48, (parent.width - parent.spacing) / 2)
+                                    text: qsTr("Continue to Google")
+                                    enabled: clientPath.text.length > 0 && !HealthModel.busy
+                                    ink: root.inkColor
+                                    surface: root.surfaceColor
+                                    accent: root.accentColor
+                                    onClicked: {
+                                        googleClient.visible = false
+                                        HealthModel.connectGooglePath(clientPath.text)
+                                    }
+                                }
+                                ActionButton {
+                                    objectName: "cancelGoogleButton"
+                                    width: Math.max(48, (parent.width - parent.spacing) / 2)
+                                    text: qsTr("Cancel")
+                                    ink: root.inkColor
+                                    surface: root.surfaceColor
+                                    accent: root.accentColor
+                                    onClicked: {
+                                        googleClient.visible = false
+                                        connectGoogleButton.forceActiveFocus(Qt.TabFocusReason)
+                                    }
+                                }
+                            }
                         }
                         ActionButton {
                             visible: HealthModel.connected

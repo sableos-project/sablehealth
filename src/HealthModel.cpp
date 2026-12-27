@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "HealthModel.h"
 #include "Core.h"
+#include <QDir>
+#include <QStandardPaths>
 #include <utility>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -85,6 +87,15 @@ void HealthModel::connectGoogle(const QUrl &file) {
     clearSession();
     setDemo(false);
     m_account->authorize(file);
+}
+
+QString HealthModel::defaultGoogleClientPath() const {
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
+        .filePath(QStringLiteral("SableHealth/google-health-desktop.json"));
+}
+
+void HealthModel::connectGooglePath(const QString &path) {
+    connectGoogle(QDir::isAbsolutePath(path) ? QUrl::fromLocalFile(path) : QUrl{});
 }
 
 void HealthModel::refresh() {

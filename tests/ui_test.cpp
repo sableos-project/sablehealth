@@ -10,6 +10,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QtTest>
+#include <QTemporaryDir>
 #include <memory>
 
 class UiTest final : public QObject {
@@ -162,6 +163,72 @@ private slots:
         QTRY_COMPARE(backgroundColor(maximum), QColor("#FFFFFF"));
         QVERIFY(m_health->setProperty("appearance", "Dark"));
         QTRY_COMPARE(backgroundColor(maximum), QColor("#141414"));
+    }
+
+    void clientPanel_data() {
+        QTest::addColumn<QSize>("size");
+        QTest::addColumn<QString>("appearance");
+        QTest::newRow("compact-dark") << QSize(411, 411) << QStringLiteral("Dark");
+        QTest::newRow("square-light") << QSize(549, 549) << QStringLiteral("Light");
+        QTest::newRow("tall-dark") << QSize(432, 960) << QStringLiteral("Dark");
+    }
+
+    void clientPanel() {
+        QFETCH(QSize, size);
+        QFETCH(QString, appearance);
+        m_window->resize(size);
+        QVERIFY(m_health->setProperty("appearance", appearance));
+        QVERIFY(page("Sources"));
+        auto connect = item("connectGoogleButton");
+        auto panel = item("googleClientPanel");
+        auto path = item("googleClientPath");
+        auto proceed = item("continueGoogleButton");
+        auto cancel = item("cancelGoogleButton");
+        QVERIFY(connect && panel && path && proceed && cancel);
+        const auto windows = QGuiApplication::topLevelWindows().size();
+        const auto open = [&] {
+            connect->forceActiveFocus(Qt::TabFocusReason);
+            QTest::keyClick(m_window, Qt::Key_Return);
+        };
+        open();
+        QTRY_VERIFY(panel->isVisible() && path->hasActiveFocus());
+        QCOMPARE(path->property("text").toString(), m_model->defaultGoogleClientPath());
+        QVERIFY(m_window->title().endsWith("Connect Google Health"));
+        QVERIFY(!m_model->connected() && !m_model->busy());
+        QCOMPARE(QGuiApplication::topLevelWindows().size(), windows);
+        const QColor surface(appearance == "Dark" ? "#141414" : "#FFFFFF");
+        QTRY_COMPARE(backgroundColor(path), surface);
+        // Tab and cancellation prove input stays in the existing window.
+        QTest::keyClick(m_window, Qt::Key_Tab);
+        QTRY_VERIFY(proceed->hasActiveFocus());
+        QTest::keyClick(m_window, Qt::Key_Tab);
+        QTRY_VERIFY(cancel->hasActiveFocus());
+        QTest::keyClick(m_window, Qt::Key_Space);
+        QTRY_VERIFY(!panel->isVisible() && connect->hasActiveFocus());
+        QVERIFY(!m_model->connected() && !m_model->busy());
+        QCOMPARE(m_health->property("page").toString(), QStringLiteral("Sources"));
+        for (const auto key : {Qt::Key_Back, Qt::Key_Escape}) {
+            open();
+            QTRY_VERIFY(panel->isVisible());
+            QTest::keyClick(m_window, key);
+            QTRY_VERIFY(!panel->isVisible());
+            QCOMPARE(m_health->property("page").toString(), QStringLiteral("Sources"));
+            QVERIFY(m_window->title().endsWith("Sources"));
+        }
+        open();
+        QTRY_VERIFY(panel->isVisible());
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QVERIFY(path->setProperty("text", directory.filePath("missing-client.json")));
+        QVERIFY(snapshot("client-panel-" + appearance.toLower() + '-' + QString::number(size.width())));
+        proceed->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_window, Qt::Key_Return);
+        QTRY_VERIFY(!panel->isVisible());
+        QVERIFY(!m_model->connected() && !m_model->busy());
+        QVERIFY(m_model->sessionStatus().contains("client"));
+        QCOMPARE(QGuiApplication::topLevelWindows().size(), windows);
+        QTest::keyClick(m_window, Qt::Key_Back);
+        QTRY_COMPARE(m_health->property("page").toString(), QStringLiteral("Dashboard"));
     }
 
     void demoAndMissingGraphs() {

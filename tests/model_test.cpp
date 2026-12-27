@@ -3,6 +3,10 @@
 #include <QtTest>
 #include "AccountHarness.h"
 #include <QSemaphore>
+#include <QDir>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QFile>
 using namespace NativeTest;
 
 class ModelTest final : public QObject {
@@ -94,6 +98,37 @@ private slots:
         QVERIFY(model.heartRateZones(0, 0).isEmpty());
         QVERIFY(model.heartRateZones(180, 180).isEmpty());
         model.clearSession();
+    }
+
+    void clientFilePaths() {
+        Manager manager;
+        QUrl auth;
+        NativeAccount account(&manager, [&](const QUrl &url) { auth = url; return true; });
+        HealthModel model(&account, [](const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
+            return GoogleHealth::Summary{};
+        });
+        QCOMPARE(model.defaultGoogleClientPath(),
+                 QDir(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
+                     .filePath("SableHealth/google-health-desktop.json"));
+        for (const auto &path : {"", "relative.json", "https://example.invalid/client.json"}) {
+            model.connectGooglePath(QString::fromLatin1(path));
+            QVERIFY(!model.busy());
+            QVERIFY(!model.connected());
+            QVERIFY(model.sessionStatus().contains("client"));
+            QVERIFY(auth.isEmpty());
+        }
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("synthetic client.json");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}");
+        file.close();
+        model.connectGooglePath(path);
+        QVERIFY(model.busy());
+        QVERIFY(!auth.isEmpty());
+        model.clearSession();
+        QVERIFY(!model.busy());
     }
 
     void unlinkedAccountDoesNotReadHealthData() {

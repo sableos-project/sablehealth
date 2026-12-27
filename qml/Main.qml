@@ -7,7 +7,7 @@ ApplicationWindow {
     visible: true
     width: 432
     height: 560
-    title: qsTr("Sable Health") + " · " + content.page
+    title: qsTr("Sable Health") + " · " + content.pageTitle
     color: content.backgroundColor
     palette.window: content.surfaceColor
     palette.windowText: content.inkColor
