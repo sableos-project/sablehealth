@@ -1,5 +1,7 @@
 # SH-N1 — Google Health read-only integration
 
+Current candidate: [SH-N1.1, version 0.2.1](SH_N11.md). The notes below preserve earlier implementation and qualification history. The owner observed connection/sync recovery after 17a92df0174a on 2026-12-28; current-head provenance and repeatability still require review.
+
 Implementation candidate: native account controls, expanded metric catalog, bounded reads and source-aware summaries. Hosted qualification is required for the final commit. Google account and physical-device acceptance remain owner-executed.
 
 ## Architecture

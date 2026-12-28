@@ -30,6 +30,7 @@ Rectangle {
         spacing: 4
 
         Label {
+            textFormat: Text.PlainText
             text: card.metric.name
             color: card.secondary
             wrapMode: Text.WordWrap
@@ -37,6 +38,7 @@ Rectangle {
         }
         Label {
             objectName: "metricValue"
+            textFormat: Text.PlainText
             text: card.metric.value
             color: card.ink
             font.pixelSize: (card.metricId === 3 && !card.demo) || card.metric.multiple === true ? 14 : 25
@@ -45,6 +47,7 @@ Rectangle {
             width: column.width
         }
         Label {
+            textFormat: Text.PlainText
             text: card.metric.detail
             color: card.secondary
             wrapMode: Text.WordWrap

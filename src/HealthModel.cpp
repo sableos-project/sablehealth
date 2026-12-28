@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <utility>
+#include <algorithm>
 #include <QtConcurrent/QtConcurrentRun>
 
 namespace {
@@ -56,8 +57,10 @@ void retainPrevious(const GoogleHealth::Summary &previous, GoogleHealth::Summary
 
 QString readingDetail(const GoogleHealth::Metric &metric) {
     const auto issue = GoogleHealth::issueText(metric);
-    return metric.stale ? QStringLiteral("Previous reading · %1 · %2")
-                         .arg(metric.fetchedAt.toLocalTime().toString("HH:mm"), issue) : issue;
+    auto text = metric.stale ? QStringLiteral("Previous reading · %1 · %2")
+                            .arg(metric.fetchedAt.toLocalTime().toString("HH:mm"), issue) : issue;
+    if (metric.stale && !metric.origin.isEmpty()) text += QStringLiteral(" · ") + metric.origin;
+    return text;
 }
 
 QString multipleValues(int id, const GoogleHealth::Metric &metric) {
@@ -175,6 +178,10 @@ void HealthModel::refresh() {
     m_status = QStringLiteral("Refreshing Google Health");
     const auto fetch = m_fetch;
     const auto date = QDate::currentDate().addDays(-m_dayOffset);
+    if (m_summary.date.isValid() && m_summary.date != date) {
+        m_summary = {};
+        m_syncSummary.clear();
+    }
     m_elapsed.start();
     m_reading = true;
     m_progressTimer.start();
@@ -231,7 +238,52 @@ QString HealthModel::sessionStatus() const {
     if (!sessionActive())
         return QStringLiteral("Not connected · No health records");
     return QStringLiteral("Google Health · all sources · %1").arg(m_summary.date.toString(Qt::ISODate))
-        + (m_syncSummary.isEmpty() ? QString{} : QStringLiteral(" · ") + m_syncSummary);
+        + (m_syncSummary.isEmpty() ? QString{} : QStringLiteral(" · ") + m_syncSummary)
+        + (m_summary.sourceState == GoogleHealth::SourceState::Partial ? QStringLiteral(" · Origins partial") : QString{});
+}
+
+QString HealthModel::sourceNote() const {
+    using GoogleHealth::SourceState;
+    if (m_demo) return QStringLiteral("Demo · synthetic data only");
+    if (!sessionActive()) return QStringLiteral("Record origins appear after Google sync");
+    if (m_summary.sourceState == SourceState::NotRead) return QStringLiteral("Record origins not read");
+    if (m_summary.sourceState == SourceState::Denied) return QStringLiteral("Source access not granted");
+    auto text = m_summary.sourceState == SourceState::Partial ? QStringLiteral("Origin details incomplete · ") : QString{};
+    text += QStringLiteral("%1 datasets checked · %2 records").arg(m_summary.sourceCategories).arg(m_summary.sourceRecordCount);
+    if (m_summary.unknownOrigins) text += QStringLiteral(" · %1 origins not reported").arg(m_summary.unknownOrigins);
+    if (m_summary.omittedOrigins) text += QStringLiteral(" · %1 more origin groups").arg(m_summary.omittedOrigins);
+    return text;
+}
+
+QVariantList HealthModel::sourceOrigins() const {
+    QVariantList result;
+    if (m_demo || !sessionActive()) return result;
+    for (const auto &origin : m_summary.origins) {
+        auto ids = origin.categories.values();
+        std::sort(ids.begin(), ids.end());
+        QStringList categories;
+        for (const auto id : ids) categories.append(QString::fromUtf8(sh_widget_name(id)));
+        result.append(QVariantMap{{"label", origin.label}, {"detail", categories.join(QStringLiteral(" · "))}, {"records", origin.records}});
+    }
+    return result;
+}
+
+QVariantList HealthModel::sourceSleepRecords() const {
+    QVariantList result;
+    if (m_demo || !sessionActive()) return result;
+    for (const auto &record : m_summary.sleepRecords)
+        result.append(QVariantMap{{"origin", record.origin}, {"schedule", record.schedule},
+            {"duration", record.minutes < 0 ? QString::fromUtf8("—") : displayValue(2, record.minutes)}, {"selected", record.selected}});
+    return result;
+}
+
+QString HealthModel::sourceSleepNote() const {
+    if (m_demo || !sessionActive()) return {};
+    auto text = m_summary.sleepRecords.isEmpty() ? QStringLiteral("No individual sleep records provided for this day.")
+                                                : QStringLiteral("Individual sleep records · not added together.");
+    if (m_summary.omittedSleepRecords) text += QStringLiteral(" %1 more records not shown.").arg(m_summary.omittedSleepRecords);
+    if (m_summary.sourceState == GoogleHealth::SourceState::Partial) text += QStringLiteral(" Origin details incomplete.");
+    return text;
 }
 
 void HealthModel::clearSession() {
@@ -248,6 +300,7 @@ void HealthModel::setDemo(bool enabled) {
     if (m_demo != enabled) {
         m_demo = enabled;
         emit demoChanged();
+        emit sessionChanged();
     }
 }
 
@@ -272,7 +325,9 @@ QVariantMap HealthModel::metric(int id, bool demoMode, bool live) const {
         return result;
     if (m_summary.descriptions.contains(id)) {
         result["value"] = m_summary.descriptions.value(id);
-        result["detail"] = QStringLiteral("Google Health · primary sleep");
+        const auto origin = m_summary.metrics.value(2).origin;
+        result["detail"] = QStringLiteral("Google Health · primary sleep · ")
+            + (origin.isEmpty() ? QStringLiteral("origin not reported") : origin);
         if (m_summary.metrics.value(2).stale)
             result["detail"] = readingDetail(m_summary.metrics.value(2));
         return result;
@@ -305,6 +360,8 @@ QVariantMap HealthModel::metric(int id, bool demoMode, bool live) const {
                                      : QStringLiteral("Google Health · all sources");
         if (metric.stale)
             result["detail"] = readingDetail(metric);
+        else if (!metric.origin.isEmpty())
+            result["detail"] = result["detail"].toString() + QStringLiteral(" · ") + metric.origin;
         break;
     case Status::Denied: result["detail"] = QStringLiteral("Access not granted or expired"); break;
     case Status::Multiple:

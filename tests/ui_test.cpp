@@ -356,6 +356,44 @@ private slots:
         }
     }
 
+    void syntheticOriginCardsWrapAndStaySeparate() {
+        GoogleHealth::Summary summary{QDate(2026, 12, 25), {{2, {GoogleHealth::Status::Available, 420}}}};
+        summary.sourceState = GoogleHealth::SourceState::Complete;
+        summary.origins = {{"Apple Health · <b>Synthetic</b>", {2, 4}, 2}, {"Fitbit · Synthetic tracker", {2}, 1}};
+        summary.sleepRecords = {{"Apple Health · <b>Synthetic</b>", "23:00 – 07:00", 420, true}, {"Fitbit · Synthetic tracker", "23:20 – 07:20", 400, false}};
+        summary.sourceCategories = 8; summary.sourceRecordCount = 3;
+        QVERIFY(load(summary));
+        for (const auto &size : {QSize(411, 411), QSize(549, 549), QSize(432, 960)}) {
+            m_window->resize(size);
+            QTRY_COMPARE(m_health->property("width").toInt(), size.width());
+            for (const auto &appearance : {QStringLiteral("Dark"), QStringLiteral("Light")}) {
+                QVERIFY(m_health->setProperty("appearance", appearance));
+                for (const auto &screen : {QStringLiteral("Sources"), QStringLiteral("Sleep")}) {
+                    QVERIFY(page(screen));
+                    const char *name = screen == "Sources" ? "originGroup0" : "sleepOrigin0";
+                    QTRY_VERIFY(item(name));
+                    auto card = item(name);
+                    auto title = card->findChild<QQuickItem *>("originTitle"); QVERIFY(title);
+                    QCOMPARE(title->property("textFormat").toInt(), 0); // Text.PlainText; provider markup is literal.
+                    QVERIFY(title->property("text").toString().contains("<b>Synthetic</b>"));
+                    QVERIFY(title->property("contentWidth").toDouble() <= title->width() + 1);
+                    QVERIFY(card->height() > 0);
+                    auto scroll = item("pageScroll"); QVERIFY(scroll);
+                    QTest::qWait(30);
+                    QVERIFY(scroll->setProperty("contentY", qMax(0.0, scroll->property("contentHeight").toDouble() - scroll->height())));
+                    QTest::qWait(30);
+                    QVERIFY(snapshot("origins-" + screen.toLower() + '-' + appearance.toLower() + '-' + QString::number(size.width())));
+                }
+            }
+        }
+        m_model->setDemo(true);
+        QTRY_VERIFY(!item("sleepOrigin0"));
+        m_model->setDemo(false);
+        QTRY_VERIFY(item("sleepOrigin0"));
+        m_model->clearSession();
+        QTRY_VERIFY(!item("sleepOrigin0"));
+    }
+
     void syntheticProviderGraphScaleAndAttribution() {
         GoogleHealth::Summary summary{QDate(2026, 12, 25), {{0, {GoogleHealth::Status::Available, 20000}}}};
         summary.history.insert(0, {10000, 13000, 12000, 20000, 24000, 18000, 16000});

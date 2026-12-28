@@ -330,6 +330,10 @@ private slots:
             if (mode.load() == 0) {
                 result.metrics[0] = {GoogleHealth::Status::Available, 1234};
                 result.metrics[2] = {GoogleHealth::Status::Available, 462};
+                result.metrics[2].origin = "Fitbit";
+                result.sourceState = GoogleHealth::SourceState::Complete;
+                result.origins = {{"Fitbit", {2}, 1}};
+                result.sleepRecords = {{"Fitbit", "23:10 – 07:30", 462, true}};
                 result.metrics[13] = {GoogleHealth::Status::Multiple};
                 result.metrics[13].readings = {9950, 10025};
                 result.metrics[13].recordCount = 2;
@@ -345,6 +349,8 @@ private slots:
                 result.metrics[2] = {GoogleHealth::Status::Held, -1, false, GoogleHealth::Issue::Http, 400};
                 result.metrics[13] = {GoogleHealth::Status::Held, -1, false, GoogleHealth::Issue::Timeout};
                 result.incomplete = true;
+                result.sourceState = GoogleHealth::SourceState::Partial;
+                result.origins = {{"Apple Health", {4}, 1}};
                 result.incompleteHistory.insert(0);
             } else {
                 result.metrics[0] = {};
@@ -364,10 +370,17 @@ private slots:
         QCOMPARE(model.metric(0, false).value("value").toString(), QStringLiteral("1234"));
         const auto temperatures = model.metric(13, false).value("value").toString();
         QVERIFY(temperatures.contains("0.45"));
+        QCOMPARE(model.sourceOrigins().first().toMap().value("label").toString(), QStringLiteral("Fitbit"));
+        QCOMPARE(model.sourceSleepRecords().size(), 1);
         mode.store(1);
         model.refresh();
         QTRY_VERIFY(!model.busy());
         QVERIFY(model.sessionStatus().contains("Partial sync"));
+        QVERIFY(model.sessionStatus().contains("Origins partial"));
+        QCOMPARE(model.sourceOrigins().first().toMap().value("label").toString(), QStringLiteral("Apple Health"));
+        QVERIFY(model.sourceSleepRecords().isEmpty());
+        QVERIFY(model.metric(2, false).value("detail").toString().contains("Fitbit"));
+        QVERIFY(!model.metric(2, false).value("detail").toString().contains("Apple Health"));
         QCOMPARE(model.metric(0, false).value("value").toString(), QStringLiteral("1234"));
         QVERIFY(model.metric(0, false).value("detail").toString().contains("Previous reading"));
         QVERIFY(model.metric(3, false).value("detail").toString().contains("HTTP 400"));
@@ -395,6 +408,60 @@ private slots:
         QCOMPARE(model.metric(13, false).value("value").toString(), QString::fromUtf8("—"));
         model.clearSession();
         QVERIFY(!model.sessionActive());
+    }
+
+    void originPresentationClearsAndNeverInventsDeviceModels() {
+        HealthModel blank;
+        QVERIFY(blank.sourceOrigins().isEmpty() && blank.sourceSleepRecords().isEmpty());
+        QVERIFY(blank.sourceNote().contains("after Google sync"));
+        QVERIFY(blank.sourceSleepNote().isEmpty());
+        GoogleHealth::Summary summary{QDate::currentDate(), {{2, {GoogleHealth::Status::Available, 420}}}};
+        summary.sourceState = GoogleHealth::SourceState::Complete;
+        summary.origins = {{"Apple Health", {2, 4}, 2}, {"Fitbit", {2}, 1}};
+        summary.sleepRecords = {{"Apple Health", "23:00 – 07:00", 420, true}, {"Fitbit", "23:20 – 07:20", -1, false}};
+        summary.sourceCategories = 8; summary.sourceRecordCount = 3; summary.unknownOrigins = 1;
+        summary.omittedOrigins = 2; summary.omittedSleepRecords = 4;
+        summary.metrics[2].origin = "Apple Health";
+        summary.descriptions[3] = "Light 4h";
+        HealthModel::seedSession(summary);
+        HealthModel model;
+        QVERIFY(model.sourceNote().contains("8 datasets checked"));
+        QVERIFY(model.sourceNote().contains("3 records"));
+        QVERIFY(model.sourceNote().contains("1 origins not reported"));
+        QVERIFY(model.sourceNote().contains("2 more origin groups"));
+        QCOMPARE(model.sourceOrigins().size(), 2);
+        QVERIFY(model.sourceOrigins().first().toMap().value("detail").toString().contains("Resting heart rate"));
+        QCOMPARE(model.sourceSleepRecords().last().toMap().value("duration").toString(), QString::fromUtf8("—"));
+        QVERIFY(model.sourceSleepRecords().first().toMap().value("selected").toBool());
+        QVERIFY(model.sourceSleepNote().contains("not added together"));
+        QVERIFY(model.sourceSleepNote().contains("4 more"));
+        QVERIFY(model.metric(2, false).value("detail").toString().contains("Apple Health"));
+        QVERIFY(model.metric(3, false).value("detail").toString().contains("Apple Health"));
+        QSignalSpy changed(&model, &HealthModel::sessionChanged);
+        model.setDemo(true);
+        QVERIFY(model.sourceNote().contains("synthetic"));
+        QVERIFY(model.sourceOrigins().isEmpty() && model.sourceSleepRecords().isEmpty());
+        QVERIFY(model.sourceSleepNote().isEmpty());
+        model.setDemo(false);
+        QCOMPARE(changed.count(), 2);
+        QCOMPARE(model.sourceOrigins().size(), 2);
+        model.setRecordDayOffset(1);
+        QVERIFY(model.sourceOrigins().isEmpty() && model.sourceSleepRecords().isEmpty());
+        QVERIFY(!model.sessionActive());
+        model.clearSession();
+        QVERIFY(model.sourceOrigins().isEmpty());
+        for (const auto state : {GoogleHealth::SourceState::NotRead, GoogleHealth::SourceState::Denied, GoogleHealth::SourceState::Partial}) {
+            summary.sourceState = state; summary.origins.clear(); summary.sleepRecords.clear();
+            HealthModel::seedSession(summary); HealthModel status;
+            QVERIFY(!status.sourceNote().isEmpty());
+            if (state == GoogleHealth::SourceState::Partial) {
+                QVERIFY(status.sourceSleepNote().contains("incomplete"));
+                QVERIFY(status.sourceSleepNote().contains("No individual"));
+            }
+        }
+        summary.metrics[2].origin.clear();
+        HealthModel::seedSession(summary); HealthModel unknown;
+        QVERIFY(unknown.metric(3, false).value("detail").toString().contains("origin not reported"));
     }
 
     void selectedWidgetsAndDemo() {

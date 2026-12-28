@@ -4,6 +4,7 @@
 |---|---|---|
 | SH-N0 | 0.1.0 | Foundation, test-only UI and quality gates; no real health data |
 | SH-N1 | 0.2.0 | Official read-only Google Health authorization, API capability proof, live summary |
+| SH-N1.1 | 0.2.1 | Automatic Google-reported record origins, separate sleep records and daily-sync regression |
 | SH-N2 | 0.4.0 | History, full familiar UI and verified provider metrics |
 | SH-N3 | 0.6.0 | Encrypted offline cache, sync/recovery, private backup |
 | SH-N4 | 0.8.0 | Transparent source-aware analytics; no unsupported/proprietary scores |
@@ -21,3 +22,5 @@ SH-N1 temperature resolution now handles multiple records transparently in the e
 SH-N1 verification follow-up adds precise private-safe connection diagnostics and one bounded retry for temporary identity GET failures. Identity verification and read-only consent remain required. Live Google verification failure is not yet reproduced by the author; exact provider/device cause awaits the detailed caption.
 
 SH-N1 identity timeout follow-up targets the now-observed authenticated profile timeout with fresh HTTPS/HTTP1 requests, hard 30-second attempt bounds and cancellation-safe diagnostics. Actual protocol cause and new-head physical recovery remain unqualified; no broader OS or Android work is included.
+
+Current follow-up: see [SH-N1.1](SH_N11.md). The prior Titan connection/sync recovery is owner-observed; this new candidate remains pending owner build and acceptance. No prior acceptance is transferred to the new head.

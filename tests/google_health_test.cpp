@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "GoogleHealth.h"
+#include "GoogleSources.h"
+#include "Core.h"
+#include <QUrlQuery>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
@@ -40,6 +43,34 @@ QJsonObject sleepRow(bool main, QDate day, QString minutes) {
 
 Response sleepRows(const QJsonArray &rows) {
     return {200, encode({{"dataPoints", rows}})};
+}
+
+QJsonObject originDaily(int id, const QString &name, const QString &platform) {
+    const auto type = QString::fromUtf8(sh_provider_field(id, 0));
+    const auto field = QString::fromUtf8(sh_provider_field(id, 1));
+    return {{"name", "users/me/dataTypes/" + type + "/dataPoints/" + name},
+        {"dataSource", QJsonObject{{"platform", platform}}},
+        {field, QJsonObject{{"date", civil(Day).value("date")}, {"beatsPerMinute", "63"}}}};
+}
+
+QJsonObject originSleep(const QString &name, const QString &platform, const QString &device, int minutes) {
+    auto row = originDaily(2, name, platform);
+    auto start = civil(Day.addDays(-1)); start["time"] = QJsonObject{{"hours", 23}};
+    auto end = civil(Day); end["time"] = QJsonObject{{"hours", 7}};
+    row["sleep"] = QJsonObject{{"interval", QJsonObject{{"civilStartTime", start}, {"civilEndTime", end}}},
+        {"metadata", QJsonObject{{"mainSleep", true}}}, {"summary", QJsonObject{{"minutesAsleep", QString::number(minutes)}}}};
+    row["dataSource"] = QJsonObject{{"platform", platform}, {"device", QJsonObject{{"displayName", device}}}};
+    return row;
+}
+
+Summary origins(const QMap<int, QJsonArray> &rows, const Sources::Context &context = {}) {
+    Summary result{Day, {{2, {Status::Available, 420}}}};
+    Sources::read(result, context, [&](const Request &plan) {
+        for (auto it = rows.cbegin(); it != rows.cend(); ++it)
+            if (plan.url.path().contains('/' + QString::fromUtf8(sh_provider_field(it.key(), 0)) + '/')) return sleepRows(it.value());
+        return sleepRows({});
+    });
+    return result;
 }
 
 class FakeReply : public QNetworkReply {
@@ -401,7 +432,7 @@ private slots:
         FakeManager manager;
         int pages = 0;
         manager.handler = [&](const QNetworkRequest &request, const QByteArray &) {
-            if (!request.url().path().contains("/daily-sleep-temperature-derivations/"))
+            if (!request.url().path().contains("/daily-sleep-temperature-derivations/") || !request.url().path().endsWith(":reconcile"))
                 return Response{200, "{}"};
             ++pages;
             return request.url().query().contains("pageToken") ? sleepRows({second})
@@ -409,12 +440,238 @@ private slots:
         };
         const auto result = fetchSession(Day, "synthetic.token", manager);
         QCOMPARE(pages, 2);
-        QCOMPARE(result.requestCount, 16);
+        QCOMPARE(result.requestCount, 24);
         QVERIFY(manager.peak <= 3);
         QCOMPARE(result.metrics.value(13).readings, QList<qint64>({9950, 10025}));
         QVERIFY(result.metrics.value(13).fetchedAt.isValid());
         QVERIFY(result.fetchedAt.isValid());
         QVERIFY(!result.incomplete);
+    }
+
+    void originPlansUseOnlyFixedReadOnlyLists() {
+        const auto plans = Sources::plans(Day);
+        QCOMPARE(plans.size(), 8);
+        QVERIFY(Sources::plans({}).isEmpty());
+        for (auto it = plans.cbegin(); it != plans.cend(); ++it) {
+            const auto url = it->url;
+            QCOMPARE(url.scheme(), QStringLiteral("https"));
+            QCOMPARE(url.host(), QStringLiteral("health.googleapis.com"));
+            QCOMPARE(url.path(), QStringLiteral("/v4/users/me/dataTypes/%1/dataPoints").arg(QString::fromUtf8(sh_provider_field(it.key(), 0))));
+            QVERIFY(it->body.isEmpty());
+            const QUrlQuery query(url);
+            QVERIFY(!query.hasQueryItem("dataSourceFamily"));
+            QVERIFY(query.queryItemValue("filter").contains(Day.toString(Qt::ISODate)));
+            QVERIFY(query.hasQueryItem("pageSize"));
+        }
+    }
+
+    void exactOriginLinkAndIndividualSleepRecords() {
+        auto primary = originSleep("primary", "FITBIT", "Synthetic tracker", 420);
+        auto other = originSleep("other", "HEALTH_KIT", "", 400);
+        auto reconciled = primary;
+        reconciled["dataPointName"] = reconciled.take("name");
+        reconciled.remove("dataSource");
+        Sources::Context context;
+        Sources::remember(context, 2, reconciled);
+        QCOMPARE(context.selected.size(), 1);
+        auto result = origins({{2, {primary, other}}}, context);
+        QCOMPARE(result.sourceState, SourceState::Complete);
+        QCOMPARE(result.sourceCategories, 8);
+        QCOMPARE(result.sourceRecordCount, 2);
+        QCOMPARE(result.origins.size(), 2);
+        QCOMPARE(result.sleepRecords.size(), 2);
+        QVERIFY(result.sleepRecords.first().selected);
+        QCOMPARE(result.sleepRecords.first().minutes, 420);
+        QCOMPARE(result.sleepRecords.first().schedule, QString::fromUtf8("23:00 – 07:00"));
+        QCOMPARE(result.metrics.value(2).origin, QString::fromUtf8("Fitbit · Synthetic tracker"));
+        QCOMPARE(result.sleepRecords.last().origin, QStringLiteral("Apple Health"));
+        QCOMPARE(result.metrics.value(2).value, 420); // Individual records never replace/add to the summary.
+        QVERIFY(!result.origins.last().label.contains("Air"));
+        for (int mode = 0; mode < 4; ++mode) {
+            auto mismatch = reconciled;
+            if (mode == 0) mismatch.remove("dataPointName");
+            if (mode == 1) mismatch["dataPointName"] = "users/me/dataTypes/sleep/dataPoints/different";
+            if (mode == 2) mismatch["dataPointName"] = "https://untrusted.invalid/path";
+            if (mode == 3) {
+                auto group = mismatch.value("sleep").toObject();
+                group["extra"] = true;
+                mismatch["sleep"] = group;
+            }
+            Sources::Context unmatched;
+            Sources::remember(unmatched, 2, mismatch);
+            result = origins({{2, {primary}}}, unmatched);
+            QVERIFY(result.metrics.value(2).origin.isEmpty());
+            QVERIFY(!result.sleepRecords.first().selected);
+        }
+    }
+
+    void originVocabularyUnknownAndPrivateNameBoundaries() {
+        QJsonArray rows;
+        for (int platform = 0; platform < 8; ++platform)
+            rows.append(originDaily(4, QString::number(platform), QString::fromUtf8(sh_source_text(platform, 0))));
+        auto result = origins({{4, rows}});
+        QCOMPARE(result.origins.size(), 8);
+        QCOMPARE(result.unknownOrigins, 0);
+        for (const auto &group : result.origins) {
+            QVERIFY(!group.label.contains("Watch"));
+            QCOMPARE(group.records, 1);
+            QVERIFY(group.categories.contains(4));
+        }
+        rows = {};
+        auto unknown = originDaily(4, "future", "FUTURE_PLATFORM");
+        unknown["dataSource"] = QJsonObject{{"platform", "FUTURE_PLATFORM"},
+            {"application", QJsonObject{{"packageName", "private.app"}, {"webClientId", "private-id"}}}};
+        rows.append(unknown);
+        for (const auto &name : {QString(""), QString("  "), QString(81, 'x'), QString("line\nbreak"), QString("<b>Synthetic</b>")}) {
+            auto row = originDaily(4, QString::number(rows.size()), "FITBIT");
+            row["dataSource"] = QJsonObject{{"platform", "FITBIT"}, {"device", QJsonObject{{"displayName", name}}}};
+            rows.append(row);
+        }
+        auto absent = originDaily(4, "absent", ""); absent.remove("dataSource"); rows.append(absent);
+        result = origins({{4, rows}});
+        QCOMPARE(result.unknownOrigins, 2);
+        QCOMPARE(result.origins.size(), 3);
+        for (const auto &group : result.origins) {
+            QVERIFY(!group.label.contains("private"));
+            QVERIFY(!group.label.contains('\n'));
+            QVERIFY(group.label.size() < 100);
+        }
+        QVERIFY(result.origins.last().label == "Origin not reported");
+    }
+
+    void originDuplicatesInvalidRowsAndCategoryAtomicity() {
+        const auto row = originDaily(4, "same", "FITBIT");
+        QCOMPARE(origins({{4, {row, row}}}).sourceRecordCount, 1);
+        auto unnamed = row; unnamed.remove("name");
+        QCOMPARE(origins({{4, {unnamed, unnamed}}}).sourceRecordCount, 2);
+        auto conflict = row; conflict["dataSource"] = QJsonObject{{"platform", "HEALTH_KIT"}};
+        auto wrong = row; wrong["dailyRestingHeartRate"] = QJsonObject{{"date", civil(Day.addDays(-1)).value("date")}};
+        for (const auto &invalid : QJsonArray{conflict, wrong, 42, QJsonObject{{"dailyRestingHeartRate", 3}}, QJsonObject{}}) {
+            const auto result = origins({{4, {row, invalid}}});
+            QCOMPARE(result.sourceState, SourceState::Partial);
+            QCOMPARE(result.sourceCategories, 7);
+            QCOMPARE(result.sourceRecordCount, 0);
+            QVERIFY(result.origins.isEmpty());
+            QCOMPARE(result.metrics.value(2).value, 420);
+        }
+        auto exercise = originDaily(9, "exercise", "FITBIT");
+        exercise["exercise"] = QJsonObject{{"interval", QJsonObject{{"civilStartTime", civil(Day)}}}};
+        const auto exerciseResult = origins({{9, {exercise}}});
+        QCOMPARE(exerciseResult.sourceState, SourceState::Complete);
+        QCOMPARE(exerciseResult.sourceRecordCount, 1);
+    }
+
+    void individualSleepValidationAndBounds() {
+        const auto valid = originSleep("valid", "HEALTH_KIT", "", 390);
+        auto check = [&](const QJsonObject &row) { return origins({{2, {row}}}); };
+        auto optional = valid;
+        auto sleep = optional.value("sleep").toObject(); sleep.remove("summary"); optional["sleep"] = sleep;
+        QCOMPARE(check(optional).sleepRecords.first().minutes, -1);
+        sleep["summary"] = QJsonObject{}; optional["sleep"] = sleep;
+        QCOMPARE(check(optional).sleepRecords.first().minutes, -1);
+        for (const auto &summary : QJsonArray{false, QJsonObject{{"minutesAsleep", 20}}, QJsonObject{{"minutesAsleep", "bad"}}, QJsonObject{{"minutesAsleep", "-1"}}}) {
+            sleep["summary"] = summary; optional["sleep"] = sleep;
+            QCOMPARE(check(optional).sourceState, SourceState::Partial);
+            QVERIFY(check(optional).sleepRecords.isEmpty());
+        }
+        for (int mode = 0; mode < 3; ++mode) {
+            auto bad = valid; auto group = bad.value("sleep").toObject();
+            auto interval = group.value("interval").toObject();
+            interval["civilStartTime"] = mode == 0 ? QJsonObject{} : civil(mode == 1 ? Day.addDays(1) : Day.addDays(-3));
+            group["interval"] = interval; bad["sleep"] = group;
+            QCOMPARE(check(bad).sourceState, SourceState::Partial);
+        }
+        QJsonArray rows;
+        for (int i = 0; i < 20; ++i) rows.append(originSleep(QString::number(i), "FITBIT", QString::number(i), 390));
+        const auto result = origins({{2, rows}});
+        QCOMPARE(result.sourceRecordCount, 20);
+        QCOMPARE(result.origins.size(), 16);
+        QCOMPARE(result.omittedOrigins, 4);
+        QCOMPARE(result.sleepRecords.size(), 8);
+        QCOMPARE(result.omittedSleepRecords, 12);
+    }
+
+    void originPageFailuresAndAccessChanges() {
+        const auto plan = Sources::plans(Day).value(2);
+        for (const auto &body : {QByteArray("[]"), QByteArray("{bad"), QByteArray("{\"dataPoints\":false}"), QByteArray(512 * 1024 + 1, 'x')}) {
+            Summary result{Day, {}};
+            Sources::read(result, {}, [&](const Request &) { return Response{200, body}; });
+            QCOMPARE(result.sourceState, SourceState::Partial);
+            QVERIFY(result.origins.isEmpty());
+        }
+        int calls = 0;
+        auto fetch = [&](const Request &) { ++calls; return Response{200, encode({{"nextPageToken", "loop"}})}; };
+        QCOMPARE(collectPages(plan, fetch, "dataPoints").issue, Issue::Incomplete);
+        QCOMPARE(calls, 2);
+        calls = 0;
+        QCOMPARE(collectPages(plan, [&](const Request &) { return Response{200, encode({{"nextPageToken", QString::number(++calls)}})}; }, "dataPoints").issue, Issue::Incomplete);
+        QCOMPARE(calls, 8);
+        QJsonArray rows; for (int i = 0; i < 201; ++i) rows.append(QJsonObject{});
+        QCOMPARE(collectPages(plan, [&](const Request &) { return sleepRows(rows); }, "dataPoints").issue, Issue::Incomplete);
+        for (const auto status : {401, 403}) {
+            FakeManager manager;
+            manager.handler = [=](const QNetworkRequest &request, const QByteArray &) {
+                if (request.url().path().endsWith("/dataPoints")) return Response{status, "private"};
+                return rollup({bucket("steps", "countSum", "1234")});
+            };
+            const auto result = fetchSession(Day, "synthetic.token", manager);
+            QCOMPARE(result.sourceState, SourceState::Denied);
+            QVERIFY(result.origins.isEmpty() && result.sleepRecords.isEmpty() && result.history.isEmpty());
+            QVERIFY(!result.fetchedAt.isValid());
+            for (const auto &metric : result.metrics) QCOMPARE(metric.status, Status::Denied);
+            QCOMPARE(manager.active, 0);
+        }
+    }
+
+    void networkLinksOnlyIdenticalPrimaryContentAfterSummaryReads() {
+        const auto raw = originSleep("primary", "HEALTH_KIT", "Synthetic device", 420);
+        auto reconciled = raw;
+        reconciled["dataPointName"] = reconciled.take("name");
+        reconciled.remove("dataSource");
+        const auto daily = originDaily(4, "daily", "FITBIT");
+        auto dailyReconciled = daily;
+        dailyReconciled["dataPointName"] = dailyReconciled.take("name");
+        dailyReconciled.remove("dataSource");
+        auto group = dailyReconciled.value("dailyRestingHeartRate").toObject();
+        group["beatsPerMinute"] = 63.0;
+        dailyReconciled["dailyRestingHeartRate"] = group;
+        FakeManager manager;
+        bool originsAfterSummaries = true;
+        manager.handler = [&](const QNetworkRequest &request, const QByteArray &) {
+            const auto path = request.url().path();
+            const bool rawList = path.endsWith("/dataPoints");
+            if (rawList) originsAfterSummaries = originsAfterSummaries && manager.calls >= 16;
+            if (path.contains("/sleep/")) return sleepRows({rawList ? raw : reconciled});
+            if (path.contains("/daily-resting-heart-rate/")) return sleepRows({rawList ? daily : dailyReconciled});
+            return Response{200, "{}"};
+        };
+        const auto result = fetchSession(Day, "synthetic.token", manager);
+        QVERIFY(originsAfterSummaries);
+        QCOMPARE(result.requestCount, 23);
+        QCOMPARE(result.metrics.value(2).origin, QString::fromUtf8("Apple Health · Synthetic device"));
+        QVERIFY(result.metrics.value(4).origin.isEmpty()); // Numeric representation differs: no value-only guess.
+        QCOMPARE(result.sleepRecords.size(), 1);
+        QVERIFY(result.sleepRecords.first().selected);
+    }
+
+    void optionalOriginsShareRefreshBudgetAndDoNotDiscardTotals() {
+        FakeManager manager;
+        manager.handler = [&](const QNetworkRequest &request, const QByteArray &) {
+            if (request.url().path().endsWith("/dataPoints")) return Response{500, {}};
+            return request.url().path().contains("/steps/") ? rollup({bucket("steps", "countSum", "1234")}) : Response{200, "{}"};
+        };
+        auto result = fetchSession(Day, "synthetic.token", manager);
+        QCOMPARE(result.metrics.value(0).value, 1234);
+        QCOMPARE(result.sourceState, SourceState::Partial);
+        QVERIFY(!result.origins.size());
+        QVERIFY(manager.peak <= 3);
+        FakeManager slow;
+        slow.delay = 10;
+        result = fetchSession(Day, "synthetic.token", slow, {}, {200, 55});
+        QVERIFY(result.elapsedMs < 500);
+        QVERIFY(slow.calls <= 18); // Origin work uses what remains, not a second total deadline.
+        QCOMPARE(result.sourceState, SourceState::Partial);
+        QCOMPARE(slow.active, 0);
     }
 
     void boundedParallelRefreshAndHistory() {
@@ -447,14 +704,14 @@ private slots:
             return Response{200, "{}"};
         };
         const auto result = fetchSession(Day, "synthetic.token", manager);
-        QCOMPARE(manager.calls, 15); // Thirteen categories, two range reads; no per-day history loop.
+        QCOMPARE(manager.calls, 23); // Thirteen categories, two range reads and eight origin lists.
         QCOMPARE(manager.peak, 3);
         QCOMPARE(manager.active, 0);
         QCOMPARE(stepRanges, 1);
         QCOMPARE(restingRanges, 1);
         QCOMPARE(result.history.value(0).size(), 7);
         QCOMPARE(result.history.value(1).size(), 7);
-        QCOMPARE(result.requestCount, 15);
+        QCOMPARE(result.requestCount, 23);
         QVERIFY(!result.incomplete);
     }
 
@@ -502,7 +759,7 @@ private slots:
         FakeManager manager;
         int pages = 0;
         manager.handler = [&](const QNetworkRequest &request, const QByteArray &) {
-            if (!request.url().path().contains("/sleep/"))
+            if (!request.url().path().contains("/sleep/") || !request.url().path().endsWith(":reconcile"))
                 return Response{200, "{}"};
             ++pages;
             if (!request.url().query().contains("pageToken"))
@@ -513,7 +770,7 @@ private slots:
         const auto result = fetchSession(Day, "synthetic.token", manager);
         QCOMPARE(pages, 2);
         QCOMPARE(result.metrics.value(2).value, 462);
-        QCOMPARE(result.requestCount, 16);
+        QCOMPARE(result.requestCount, 24);
         QVERIFY(manager.peak <= 3);
         QCOMPARE(manager.active, 0);
     }

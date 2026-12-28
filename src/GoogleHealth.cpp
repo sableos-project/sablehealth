@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "GoogleHealth.h"
 #include "GoogleTransport.h"
+#include "GoogleSources.h"
 #include <QRegularExpression>
 #include "Core.h"
 #include <QEventLoop>
@@ -237,6 +238,8 @@ Response collect(Request plan, const Fetch &fetch, const char *key) {
         auto response = fetch(plan);
         if (response.status != 200 || response.issue != Issue::None)
             return response;
+        if (response.body.size() > MaxBody)
+            return {0, {}, Issue::InvalidResponse};
         const auto doc = QJsonDocument::fromJson(response.body);
         const auto object = doc.object();
         const auto rows = object.value(key);
@@ -245,7 +248,8 @@ Response collect(Request plan, const Fetch &fetch, const char *key) {
             return {0, {}, Issue::InvalidResponse};
         for (const auto &row : rows.toArray())
             combined.append(row);
-        if (combined.size() > 200 || (!next.isUndefined() && !next.isString()))
+        if (combined.size() > 200 || QJsonDocument(QJsonObject{{key, combined}}).toJson(QJsonDocument::Compact).size() > MaxBody
+            || (!next.isUndefined() && !next.isString()))
             return {0, {}, Issue::Incomplete};
         const auto token = next.toString();
         if (token.isEmpty())
@@ -308,6 +312,27 @@ HistoryResult historyValues(int id, QDate date, const Response &response) {
     return {values.values(), false};
 }
 } // namespace
+
+Response collectPages(Request plan, const Fetch &fetch, const char *key) {
+    auto result = collect(std::move(plan), fetch, key);
+    return result.body.size() > MaxBody ? Response{0, {}, Issue::Incomplete} : result;
+}
+
+QDateTime providerSessionTime(const QJsonObject &interval, const QString &edge) {
+    return sessionTime(interval, edge);
+}
+
+void denySummary(Summary &summary) {
+    for (auto &entry : summary.metrics) entry = {Status::Denied, -1};
+    summary.history.clear();
+    summary.descriptions.clear();
+    summary.origins.clear();
+    summary.sleepRecords.clear();
+    summary.sourceRecordCount = summary.unknownOrigins = summary.omittedOrigins = summary.omittedSleepRecords = 0;
+    summary.sourceCategories = 0;
+    summary.sourceState = SourceState::Denied;
+    summary.fetchedAt = {};
+}
 
 Request request(int id, QDate date) {
     if (!Specs.contains(id) || !date.isValid())
@@ -384,7 +409,7 @@ Metric parse(int id, QDate date, const Response &response) {
     return sh_provider_kind(id) == 2 ? daily(id, date, rows.toArray()) : rollup(id, date, rows.toArray());
 }
 
-Summary read(QDate date, const Fetch &fetch) {
+static Summary readData(QDate date, const Fetch &fetch, Sources::Context *context) {
     Summary result{date, {}};
     for (const auto id : Specs.keys()) {
         const auto response = collect(request(id, date), fetch, sh_provider_kind(id) == 0 ? "rollupDataPoints" : "dataPoints");
@@ -400,12 +425,17 @@ Summary read(QDate date, const Fetch &fetch) {
         if (metric.status == Status::Held)
             result.incomplete = true;
         result.metrics.insert(id, metric);
+        if (context && metric.status == Status::Available && id != 2 && sh_provider_kind(id) > 0) {
+            const auto rows = QJsonDocument::fromJson(response.body).object().value("dataPoints").toArray();
+            if (rows.size() == 1) Sources::remember(*context, id, rows.first().toObject());
+        }
         if (id == 2 && result.metrics.value(id).status == Status::Available) {
             const auto rows = QJsonDocument::fromJson(response.body).object().value("dataPoints").toArray();
             for (const auto &row : rows) {
                 const auto item = row.toObject().value("sleep").toObject();
                 if (!item.value("metadata").toObject().value("mainSleep").toBool())
                     continue;
+                if (context) Sources::remember(*context, 2, row.toObject());
                 QStringList stages;
                 QSet<QString> stageTypes;
                 bool validStages = true;
@@ -439,6 +469,8 @@ Summary read(QDate date, const Fetch &fetch) {
     }
     return result;
 }
+
+Summary read(QDate date, const Fetch &fetch) { return readData(date, fetch, nullptr); }
 
 bool hasReadings(const Metric &metric) {
     return metric.status == Status::Available || (metric.status == Status::Multiple && !metric.readings.isEmpty());
@@ -480,15 +512,12 @@ Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager 
     plans.append(historyRequest(4, date));
     transport.preload(plans);
     const auto fetch = [&](const Request &plan) { return transport.fetch(plan); };
-    auto result = read(date, fetch);
+    Sources::Context context;
+    auto result = readData(date, fetch, &context);
     for (const auto id : {0, 4}) {
         const auto response = collect(historyRequest(id, date), fetch, id == 0 ? "rollupDataPoints" : "dataPoints");
         if (response.status == 401 || response.status == 403) {
-            for (auto &entry : result.metrics)
-                entry = {Status::Denied, -1};
-            result.history.clear();
-            result.descriptions.clear();
-            result.fetchedAt = {};
+            denySummary(result);
             break;
         }
         const auto history = historyValues(id, date, response);
@@ -498,6 +527,13 @@ Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager 
             result.incompleteHistory.insert(id == 0 ? 0 : 1);
             result.incomplete = true;
         }
+    }
+    bool denied = false;
+    for (const auto &metric : result.metrics) denied = denied || metric.status == Status::Denied;
+    if (!denied) {
+        transport.preload(Sources::plans(date).values());
+        Sources::read(result, context, fetch);
+        if (result.sourceState == SourceState::Denied) denySummary(result);
     }
     result.elapsedMs = transport.elapsedMs();
     result.requestCount = transport.requestCount();

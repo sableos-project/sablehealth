@@ -287,7 +287,7 @@ Item {
                         }
                         Label {
                             width: sourceColumn.width
-                            text: qsTr("Read-only Google Health session. Selected record day; all available sources. Device-specific attribution is not yet verified. Refreshes while open; no device pairing.")
+                            text: qsTr("Read-only Google Health session. Combined summaries for the selected day. Individual record origins appear below when Google provides them. Refreshes while open; no device pairing.")
                             color: root.secondaryColor
                             wrapMode: Text.WordWrap
                         }
@@ -406,6 +406,81 @@ Item {
                             surface: root.surfaceColor
                             accent: root.accentColor
                             onClicked: HealthModel.clearSession()
+                        }
+                        Label {
+                            visible: HealthModel.sessionActive && !HealthModel.demo
+                            text: qsTr("Google-reported record origins")
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            font.bold: true
+                            color: root.inkColor
+                        }
+                        Label {
+                            objectName: "sourceNote"
+                            visible: HealthModel.sessionActive && !HealthModel.demo
+                            text: HealthModel.sourceNote
+                            textFormat: Text.PlainText
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            color: root.secondaryColor
+                        }
+                        Repeater {
+                            model: HealthModel.demo ? [] : HealthModel.sourceOrigins
+                            delegate: OriginCard {
+                                required property var modelData
+                                required property int index
+                                objectName: "originGroup" + index
+                                width: sourceColumn.width
+                                title: modelData.label
+                                detail: modelData.detail
+                                note: qsTr("%1 records").arg(modelData.records)
+                                ink: root.inkColor
+                                secondary: root.secondaryColor
+                                surface: root.backgroundColor
+                            }
+                        }
+                        Label {
+                            visible: HealthModel.sessionActive && !HealthModel.demo
+                            text: qsTr("Names are reported by Google. Record counts are not device counts. Combined summaries may not identify a device.")
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            color: root.secondaryColor
+                        }
+                    }
+                }
+
+                Column {
+                    id: sleepOrigins
+                    visible: root.page === "Sleep" && HealthModel.sessionActive && !HealthModel.demo
+                    width: pageBody.width
+                    spacing: 7
+                    Label {
+                        text: qsTr("Sleep records by origin")
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        color: root.inkColor
+                        font.bold: true
+                    }
+                    Label {
+                        objectName: "sleepOriginNote"
+                        text: HealthModel.sourceSleepNote
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        color: root.secondaryColor
+                    }
+                    Repeater {
+                        model: HealthModel.demo ? [] : HealthModel.sourceSleepRecords
+                        delegate: OriginCard {
+                            required property var modelData
+                            required property int index
+                            objectName: "sleepOrigin" + index
+                            width: sleepOrigins.width
+                            title: modelData.origin
+                            detail: modelData.duration + " · " + modelData.schedule
+                            note: modelData.selected ? qsTr("Primary shown above") : qsTr("Individual record")
+                            ink: root.inkColor
+                            secondary: root.secondaryColor
+                            surface: root.surfaceColor
                         }
                     }
                 }

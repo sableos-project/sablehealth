@@ -31,7 +31,11 @@ struct Metric {
     QList<qint64> readings; // Distinct normalized temperature variations, never a combined baseline.
     int recordCount = 0;
     int missingBaselines = 0;
+    QString origin; // Only an exact record-name/content match may attribute this value.
 };
+enum class SourceState { NotRead, Complete, Partial, Denied };
+struct OriginGroup { QString label; QSet<int> categories; int records = 0; };
+struct SleepRecord { QString origin; QString schedule; qint64 minutes = -1; bool selected = false; };
 struct Summary {
     QDate date;
     QMap<int, Metric> metrics;
@@ -43,6 +47,14 @@ struct Summary {
     bool incomplete = false;
     QSet<int> incompleteHistory;
     QSet<int> staleHistory;
+    SourceState sourceState = SourceState::NotRead;
+    QList<OriginGroup> origins;
+    QList<SleepRecord> sleepRecords;
+    int sourceCategories = 0;
+    int sourceRecordCount = 0;
+    int unknownOrigins = 0;
+    int omittedOrigins = 0;
+    int omittedSleepRecords = 0;
 };
 struct Request {
     QUrl url;
@@ -66,4 +78,6 @@ Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager 
 QString issueText(const Metric &metric);
 bool hasReadings(const Metric &metric);
 bool validToken(const QByteArray &token);
+Response collectPages(Request plan, const Fetch &fetch, const char *key);
+QDateTime providerSessionTime(const QJsonObject &interval, const QString &edge);
 }

@@ -27,6 +27,10 @@ class HealthModel : public QObject {
     Q_PROPERTY(QString defaultGoogleClientPath READ defaultGoogleClientPath CONSTANT)
     Q_PROPERTY(int recordDayOffset READ recordDayOffset WRITE setRecordDayOffset NOTIFY recordDayChanged)
     Q_PROPERTY(QString recordDate READ recordDate NOTIFY recordDayChanged)
+    Q_PROPERTY(QString sourceNote READ sourceNote NOTIFY sessionChanged)
+    Q_PROPERTY(QVariantList sourceOrigins READ sourceOrigins NOTIFY sessionChanged)
+    Q_PROPERTY(QVariantList sourceSleepRecords READ sourceSleepRecords NOTIFY sessionChanged)
+    Q_PROPERTY(QString sourceSleepNote READ sourceSleepNote NOTIFY sessionChanged)
 
 public:
     using Reader = std::function<GoogleHealth::Summary(QDate, const QByteArray &, const std::shared_ptr<std::atomic_bool> &)>;
@@ -43,6 +47,10 @@ public:
     int recordDayOffset() const { return m_dayOffset; }
     QString recordDate() const;
     void setRecordDayOffset(int offset);
+    QString sourceNote() const;
+    QVariantList sourceOrigins() const;
+    QVariantList sourceSleepRecords() const;
+    QString sourceSleepNote() const;
     Q_INVOKABLE void refresh();
     Q_INVOKABLE QVariantList heartRateZones(int maximum, int resting) const;
     bool busy() const;
