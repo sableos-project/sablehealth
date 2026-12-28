@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <QByteArray>
+#include <QDate>
+#include <QDateTime>
+#include <QJsonObject>
+#include <QMap>
+#include <QSet>
+#include <QList>
+#include <QString>
+#include <QUrl>
+#include <functional>
+
+class QNetworkAccessManager;
+
+namespace GoogleHealth {
+enum class Status { Missing, Available, Held, Denied, Multiple };
+enum class Issue {
+    None, Timeout, TimeLimit, Cancelled, Network, Http, InvalidResponse, Incomplete,
+    MultipleDailyRecords, WrongRecordDate, BaselineUnavailable, TemperatureFields, TemperatureDifference
+};
+struct Metric {
+    Status status = Status::Missing;
+    qint64 value = -1;
+    bool estimated = false;
+    Issue issue = Issue::None;
+    int httpStatus = 0;
+    bool stale = false;
+    QDateTime fetchedAt;
+    QList<qint64> readings; // Distinct normalized temperature variations, never a combined baseline.
+    int recordCount = 0;
+    int missingBaselines = 0;
+    QString origin; // Only an exact record-name/content match may attribute this value.
+};
+enum class SourceState { NotRead, Complete, Partial, Denied };
+struct OriginGroup { QString label; QSet<int> categories; int records = 0; };
+struct SleepRecord { QString origin; QString schedule; qint64 minutes = -1; bool selected = false; };
+struct Summary {
+    QDate date;
+    QMap<int, Metric> metrics;
+    QMap<int, QString> descriptions;
+    QMap<int, QList<qint64>> history;
+    QDateTime fetchedAt;
+    qint64 elapsedMs = 0;
+    int requestCount = 0;
+    bool incomplete = false;
+    QSet<int> incompleteHistory;
+    QSet<int> staleHistory;
+    SourceState sourceState = SourceState::NotRead;
+    QList<OriginGroup> origins;
+    QList<SleepRecord> sleepRecords;
+    int sourceCategories = 0;
+    int sourceRecordCount = 0;
+    int unknownOrigins = 0;
+    int omittedOrigins = 0;
+    int omittedSleepRecords = 0;
+};
+struct Request {
+    QUrl url;
+    QByteArray body; // Empty means GET; nonempty is the documented read-only dailyRollUp POST.
+};
+struct Response {
+    int status = 0;
+    QByteArray body;
+    Issue issue = Issue::None;
+};
+struct ReadLimits { int requestMs = 8000; int totalMs = 45000; };
+using Fetch = std::function<Response(const Request &)>;
+Request request(int id, QDate date);
+Metric parse(int id, QDate date, const Response &response);
+Summary read(QDate date, const Fetch &fetch);
+Summary fetchSession(QDate date, const QByteArray &token);
+Summary fetchSession(QDate date, const QByteArray &token, const std::function<bool()> &cancelled);
+Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager, const std::function<bool()> &cancelled = {});
+Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager,
+                     const std::function<bool()> &cancelled, ReadLimits limits);
+QString issueText(const Metric &metric);
+bool hasReadings(const Metric &metric);
+bool validToken(const QByteArray &token);
+Response collectPages(Request plan, const Fetch &fetch, const char *key);
+QDateTime providerSessionTime(const QJsonObject &interval, const QString &edge);
+}

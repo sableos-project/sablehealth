@@ -1,0 +1,443 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "HealthModel.h"
+#include <QDir>
+#include <QFont>
+#include <QGuiApplication>
+#include <QImage>
+#include <QJSValue>
+#include <QQmlApplicationEngine>
+#include <QQuickItem>
+#include <QQuickItemGrabResult>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QtTest>
+#include <QTemporaryDir>
+#include <memory>
+
+class UiTest final : public QObject {
+    Q_OBJECT
+    std::unique_ptr<QQmlApplicationEngine> m_engine;
+    QQuickWindow *m_window = nullptr;
+    QObject *m_health = nullptr;
+    HealthModel *m_model = nullptr;
+
+    bool load(GoogleHealth::Summary summary = {}) {
+        m_engine.reset();
+        HealthModel::seedSession(std::move(summary));
+        m_engine = std::make_unique<QQmlApplicationEngine>();
+        m_engine->load(QUrl(QStringLiteral("qrc:/qt/qml/Sable/Health/Main.qml")));
+        if (m_engine->rootObjects().size() != 1)
+            return false;
+        m_window = qobject_cast<QQuickWindow *>(m_engine->rootObjects().first());
+        if (!m_window)
+            return false;
+        m_health = m_window->findChild<QObject *>("healthApp");
+        m_model = m_engine->singletonInstance<HealthModel *>(qmlTypeId("Sable.Health", 1, 0, "HealthModel"));
+        m_window->resize(549, 549);
+        m_window->requestActivate();
+        return m_health && m_model;
+    }
+
+    bool page(const QString &name) {
+        return QMetaObject::invokeMethod(m_health, "openPage", Q_ARG(QVariant, name));
+    }
+
+    static QQuickItem *findItem(QQuickItem *root, const QString &name) {
+        if (root->objectName() == name)
+            return root;
+        for (auto child : root->childItems()) {
+            if (auto found = findItem(child, name))
+                return found;
+        }
+        return nullptr;
+    }
+
+    QQuickItem *item(const char *name) {
+        return findItem(m_window->contentItem(), QString::fromLatin1(name));
+    }
+
+    static QObject *background(QObject *control) {
+        return control->property("background").value<QObject *>();
+    }
+
+    static QColor backgroundColor(QObject *control) {
+        const auto object = background(control);
+        return object ? object->property("color").value<QColor>() : QColor();
+    }
+
+    static QVariantList samples(QObject *chart) {
+        const auto value = chart->property("samples");
+        return value.canConvert<QJSValue>() ? value.value<QJSValue>().toVariant().toList() : value.toList();
+    }
+
+    bool snapshot(const QString &name) {
+        const auto folder = qEnvironmentVariable("SABLEHEALTH_UI_EVIDENCE");
+        if (folder.isEmpty())
+            return true;
+        return QDir().mkpath(folder) && m_window->grabWindow().save(folder + '/' + name + ".png");
+    }
+
+private slots:
+    void init() {
+        QVERIFY(load());
+        QTRY_VERIFY(m_window->isActive());
+        QTRY_COMPARE(m_health->property("width").toDouble(), 549.0);
+    }
+
+    void cleanup() {
+        m_engine.reset();
+        m_window = nullptr;
+        m_health = nullptr;
+        m_model = nullptr;
+    }
+
+    void nativeBack_data() {
+        QTest::addColumn<int>("key");
+        QTest::addColumn<Qt::KeyboardModifiers>("modifiers");
+        QTest::newRow("XF86Back") << int(Qt::Key_Back) << Qt::KeyboardModifiers(Qt::NoModifier);
+        QTest::newRow("AltLeft") << int(Qt::Key_Left) << Qt::KeyboardModifiers(Qt::AltModifier);
+        QTest::newRow("Escape") << int(Qt::Key_Escape) << Qt::KeyboardModifiers(Qt::NoModifier);
+    }
+
+    void nativeBack() {
+        QFETCH(int, key);
+        QFETCH(Qt::KeyboardModifiers, modifiers);
+        for (const auto &name : {"Settings", "Sources", "Sleep", "Move", "Vitals", "Trends"}) {
+            QVERIFY(page(QString::fromLatin1(name)));
+            QTRY_COMPARE(m_health->property("page").toString(), QString::fromLatin1(name));
+            QTest::keyClick(m_window, Qt::Key(key), modifiers);
+            QTRY_COMPARE(m_health->property("page").toString(), QStringLiteral("Dashboard"));
+            QVERIFY(m_window->title().endsWith("Dashboard"));
+            QVERIFY(m_window->isVisible());
+        }
+    }
+
+    void enterTabSpaceAndFocusScroll() {
+        auto sources = item("sourcesButton");
+        auto settings = item("settingsButton");
+        QVERIFY(sources && settings);
+        sources->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_window, Qt::Key_Return);
+        QTRY_COMPARE(m_health->property("page").toString(), QStringLiteral("Sources"));
+        QTest::keyClick(m_window, Qt::Key_Tab);
+        QTRY_VERIFY(settings->hasActiveFocus());
+        QTest::keyClick(m_window, Qt::Key_Enter);
+        QTRY_COMPARE(m_health->property("page").toString(), QStringLiteral("Settings"));
+        auto demo = item("demoButton");
+        auto save = item("saveButton");
+        auto scroll = item("pageScroll");
+        QVERIFY(demo && save && scroll);
+        demo->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_window, Qt::Key_Space);
+        QTRY_VERIFY(m_model->demo());
+        QTRY_VERIFY(scroll->property("contentHeight").toDouble() > scroll->height());
+        save->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(scroll->property("contentY").toDouble() > 0);
+        const auto top = save->mapToItem(scroll, QPointF()).y();
+        QVERIFY(top >= -1 && top + save->height() <= scroll->height() + 1);
+        QTest::keyClick(m_window, Qt::Key_Backtab, Qt::ShiftModifier);
+        QTRY_VERIFY(!save->hasActiveFocus());
+    }
+
+    void themedSelectorsAndPopupBack() {
+        QVERIFY(page("Settings"));
+        auto picker = item("dashboardPicker0");
+        QVERIFY(picker);
+        for (const auto &appearance : {"Dark", "Light"}) {
+            QVERIFY(m_health->setProperty("appearance", appearance));
+            const QColor surface(QString::fromLatin1(appearance) == "Dark" ? "#141414" : "#FFFFFF");
+            QTRY_COMPARE(backgroundColor(picker), surface);
+            picker->forceActiveFocus(Qt::TabFocusReason);
+            QTest::keyClick(m_window, Qt::Key_Space);
+            auto popup = picker->property("popup").value<QObject *>();
+            QVERIFY(popup);
+            QTRY_VERIFY(popup->property("visible").toBool());
+            QTRY_COMPARE(backgroundColor(popup), surface);
+            QTest::keyClick(m_window, Qt::Key_Back);
+            QTRY_VERIFY(!popup->property("visible").toBool());
+            QCOMPARE(m_health->property("page").toString(), QStringLiteral("Settings"));
+            QVERIFY(snapshot(QString::fromLatin1(appearance).toLower() + "-settings"));
+        }
+        QVERIFY(page("Move"));
+        auto maximum = item("maximumRate");
+        QVERIFY(maximum);
+        QTRY_COMPARE(backgroundColor(maximum), QColor("#FFFFFF"));
+        QVERIFY(m_health->setProperty("appearance", "Dark"));
+        QTRY_COMPARE(backgroundColor(maximum), QColor("#141414"));
+    }
+
+    void recordDayChoices() {
+        QVERIFY(page("Sources"));
+        QCOMPARE(m_model->recordDayOffset(), 0);
+        auto yesterday = item("recordDay1");
+        auto today = item("recordDay0");
+        QVERIFY(yesterday && today);
+        yesterday->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_window, Qt::Key_Return);
+        QTRY_COMPARE(m_model->recordDayOffset(), 1);
+        QVERIFY(yesterday->property("selected").toBool());
+        today->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_window, Qt::Key_Space);
+        QTRY_COMPARE(m_model->recordDayOffset(), 0);
+        QVERIFY(today->property("selected").toBool());
+        QVERIFY(!m_model->busy());
+        QVERIFY(snapshot("sources-today-synthetic"));
+    }
+
+    void clientPanel_data() {
+        QTest::addColumn<QSize>("size");
+        QTest::addColumn<QString>("appearance");
+        QTest::newRow("compact-dark") << QSize(411, 411) << QStringLiteral("Dark");
+        QTest::newRow("square-light") << QSize(549, 549) << QStringLiteral("Light");
+        QTest::newRow("tall-dark") << QSize(432, 960) << QStringLiteral("Dark");
+    }
+
+    void clientPanel() {
+        QFETCH(QSize, size);
+        QFETCH(QString, appearance);
+        m_window->resize(size);
+        QVERIFY(m_health->setProperty("appearance", appearance));
+        QVERIFY(page("Sources"));
+        auto connect = item("connectGoogleButton");
+        auto panel = item("googleClientPanel");
+        auto path = item("googleClientPath");
+        auto proceed = item("continueGoogleButton");
+        auto cancel = item("cancelGoogleButton");
+        QVERIFY(connect && panel && path && proceed && cancel);
+        const auto windows = QGuiApplication::topLevelWindows().size();
+        const auto open = [&] {
+            connect->forceActiveFocus(Qt::TabFocusReason);
+            QTest::keyClick(m_window, Qt::Key_Return);
+        };
+        open();
+        QTRY_VERIFY(panel->isVisible() && path->hasActiveFocus());
+        QCOMPARE(path->property("text").toString(), m_model->defaultGoogleClientPath());
+        QVERIFY(m_window->title().endsWith("Connect Google Health"));
+        QVERIFY(!m_model->connected() && !m_model->busy());
+        QCOMPARE(QGuiApplication::topLevelWindows().size(), windows);
+        const QColor surface(appearance == "Dark" ? "#141414" : "#FFFFFF");
+        QTRY_COMPARE(backgroundColor(path), surface);
+        // Tab and cancellation prove input stays in the existing window.
+        QTest::keyClick(m_window, Qt::Key_Tab);
+        QTRY_VERIFY(proceed->hasActiveFocus());
+        QTest::keyClick(m_window, Qt::Key_Tab);
+        QTRY_VERIFY(cancel->hasActiveFocus());
+        QTest::keyClick(m_window, Qt::Key_Space);
+        QTRY_VERIFY(!panel->isVisible() && connect->hasActiveFocus());
+        QVERIFY(!m_model->connected() && !m_model->busy());
+        QCOMPARE(m_health->property("page").toString(), QStringLiteral("Sources"));
+        for (const auto key : {Qt::Key_Back, Qt::Key_Escape}) {
+            open();
+            QTRY_VERIFY(panel->isVisible());
+            QTest::keyClick(m_window, key);
+            QTRY_VERIFY(!panel->isVisible());
+            QCOMPARE(m_health->property("page").toString(), QStringLiteral("Sources"));
+            QVERIFY(m_window->title().endsWith("Sources"));
+        }
+        open();
+        QTRY_VERIFY(panel->isVisible());
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QVERIFY(path->setProperty("text", directory.filePath("missing-client.json")));
+        QVERIFY(snapshot("client-panel-" + appearance.toLower() + '-' + QString::number(size.width())));
+        proceed->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_window, Qt::Key_Return);
+        QTRY_VERIFY(!panel->isVisible());
+        QVERIFY(!m_model->connected() && !m_model->busy());
+        QVERIFY(m_model->sessionStatus().contains("client"));
+        QCOMPARE(QGuiApplication::topLevelWindows().size(), windows);
+        QTest::keyClick(m_window, Qt::Key_Back);
+        QTRY_COMPARE(m_health->property("page").toString(), QStringLiteral("Dashboard"));
+    }
+
+    void demoAndMissingGraphs() {
+        QVERIFY(page("Trends"));
+        for (const auto name : {"stepsHistory", "restingHistory"}) {
+            auto chart = item(name);
+            QVERIFY(chart);
+            QVERIFY(samples(chart).isEmpty());
+            auto plot = chart->findChild<QQuickItem *>("historyPlot");
+            QVERIFY(plot && !plot->isVisible());
+        }
+        m_model->setDemo(true);
+        QVERIFY(m_health->setProperty("appearance", "Dark"));
+        for (const auto name : {"stepsHistory", "restingHistory"}) {
+            auto chart = item(name);
+            QTRY_COMPARE(samples(chart).size(), 7);
+            auto plot = chart->findChild<QQuickItem *>("historyPlot");
+            QTRY_VERIFY(plot->isVisible());
+            auto label = chart->findChild<QObject *>("historyValues");
+            QVERIFY(label && label->property("text").toString().startsWith("Demo"));
+        }
+        QVERIFY(snapshot("dark-demo-trends"));
+        m_model->setDemo(false);
+        QTRY_VERIFY(samples(item("stepsHistory")).isEmpty());
+    }
+
+    void compactLiveStageTotals() {
+        GoogleHealth::Summary summary{QDate(2026, 12, 25), {{2, {GoogleHealth::Status::Available, 462}}}};
+        summary.descriptions[3] = QString::fromUtf8("Awake 17m · Light 4h 42m · Deep 1h 24m · REM 1h 36m");
+        QVERIFY(load(summary));
+        for (const auto &size : {QSize(411, 411), QSize(549, 549), QSize(432, 960)}) {
+            m_window->resize(size);
+            QTRY_COMPARE(m_health->property("width").toInt(), size.width());
+            for (const auto &appearance : {QStringLiteral("Dark"), QStringLiteral("Light")}) {
+                QVERIFY(m_health->setProperty("appearance", appearance));
+                for (const auto &screen : {QStringLiteral("Dashboard"), QStringLiteral("Sleep")}) {
+                    QVERIFY(page(screen));
+                    auto container = screen == "Dashboard" ? m_window->contentItem() : item("detailCards");
+                    QVERIFY(container);
+                    auto card = findItem(container, QStringLiteral("metricCard3"));
+                    QVERIFY(card);
+                    auto label = card->findChild<QQuickItem *>("metricValue");
+                    QVERIFY(label);
+                    QTRY_VERIFY(label->isVisible());
+                    QCOMPARE(label->property("font").value<QFont>().pixelSize(), 14);
+                    QCOMPARE(label->property("text").toString(), summary.descriptions[3]);
+                    QTRY_VERIFY(label->height() > 0 && label->height() < 100);
+                    QVERIFY(label->property("contentWidth").toDouble() <= label->width() + 1);
+                    QVERIFY(snapshot("stage-totals-" + screen.toLower() + '-' + appearance.toLower() + '-' + QString::number(size.width())));
+                }
+            }
+        }
+    }
+
+    void multipleTemperaturesStayCompact() {
+        GoogleHealth::Metric metric{GoogleHealth::Status::Multiple};
+        metric.readings = {9950, 10025}; metric.recordCount = 3; metric.missingBaselines = 1;
+        GoogleHealth::Summary summary{QDate(2026, 12, 25), {{13, metric}}};
+        QVERIFY(load(summary));
+        for (const auto &size : {QSize(411, 411), QSize(549, 549), QSize(432, 960)}) {
+            m_window->resize(size);
+            QTRY_COMPARE(m_health->property("width").toInt(), size.width());
+            for (const auto &appearance : {QStringLiteral("Dark"), QStringLiteral("Light")}) {
+                QVERIFY(m_health->setProperty("appearance", appearance));
+                QVERIFY(page("Vitals"));
+                auto container = item("detailCards"); QVERIFY(container);
+                auto card = findItem(container, QStringLiteral("metricCard13"));
+                QVERIFY(card);
+                auto label = card->findChild<QQuickItem *>("metricValue");
+                QVERIFY(label);
+                QTRY_VERIFY(label->isVisible() && label->height() > 0);
+                QCOMPARE(label->property("font").value<QFont>().pixelSize(), 14);
+                QVERIFY(label->property("text").toString().contains("-0.90"));
+                QVERIFY(label->property("text").toString().contains("0.45"));
+                QVERIFY(label->height() < 100);
+                QVERIFY(label->property("contentWidth").toDouble() <= label->width() + 1);
+                auto scroll = item("pageScroll"); QVERIFY(scroll);
+                QTest::qWait(30);
+                QVERIFY(scroll->setProperty("contentY", qMax(0.0, scroll->property("contentHeight").toDouble() - scroll->height())));
+                QTest::qWait(30);
+                QVERIFY(snapshot("temperature-multiple-" + appearance.toLower() + '-' + QString::number(size.width())));
+            }
+        }
+    }
+
+    void identityFailureRemainsReadableAndConnectAvailable() {
+        auto account = m_model->findChild<NativeAccount *>();
+        QVERIFY(account);
+        const auto message = QStringLiteral("Google Health account could not be verified · Google request timed out · response headers received · attempt 2/2 · 30s");
+        account->stateChanged(message);
+        for (const auto &size : {QSize(411, 411), QSize(549, 549), QSize(432, 960)}) {
+            m_window->resize(size);
+            QTRY_COMPARE(m_health->property("width").toInt(), size.width());
+            for (const auto &appearance : {QStringLiteral("Dark"), QStringLiteral("Light")}) {
+                QVERIFY(m_health->setProperty("appearance", appearance));
+                QVERIFY(page("Sources"));
+                auto status = item("connectionStatus"); QVERIFY(status);
+                QTRY_COMPARE(status->property("text").toString(), message);
+                QVERIFY(status->height() > 0);
+                QVERIFY(status->property("contentWidth").toDouble() <= status->width() + 1);
+                auto button = item("connectGoogleButton"); QVERIFY(button);
+                QVERIFY(button->isVisible() && button->isEnabled());
+                QVERIFY(!m_model->connected() && !m_model->sessionActive());
+                QVERIFY(snapshot("identity-error-" + appearance.toLower() + '-' + QString::number(size.width())));
+            }
+        }
+    }
+
+    void syntheticOriginCardsWrapAndStaySeparate() {
+        GoogleHealth::Summary summary{QDate(2026, 12, 25), {{2, {GoogleHealth::Status::Available, 420}}}};
+        summary.sourceState = GoogleHealth::SourceState::Complete;
+        summary.origins = {{"Apple Health · <b>Synthetic</b>", {2, 4}, 2}, {"Fitbit · Synthetic tracker", {2}, 1}};
+        summary.sleepRecords = {{"Apple Health · <b>Synthetic</b>", "23:00 – 07:00", 420, true}, {"Fitbit · Synthetic tracker", "23:20 – 07:20", 400, false}};
+        summary.sourceCategories = 8; summary.sourceRecordCount = 3;
+        summary.metrics[2].origin = QStringLiteral("Apple Health · ") + QString(80, 'W');
+        QVERIFY(load(summary));
+        for (const auto &size : {QSize(411, 411), QSize(549, 549), QSize(432, 960)}) {
+            m_window->resize(size);
+            QTRY_COMPARE(m_health->property("width").toInt(), size.width());
+            for (const auto &appearance : {QStringLiteral("Dark"), QStringLiteral("Light")}) {
+                QVERIFY(m_health->setProperty("appearance", appearance));
+                for (const auto &screen : {QStringLiteral("Sources"), QStringLiteral("Sleep")}) {
+                    QVERIFY(page(screen));
+                    if (screen == "Sleep") {
+                        auto metrics = item("detailCards"); QVERIFY(metrics);
+                        auto metric = findItem(metrics, QStringLiteral("metricCard2")); QVERIFY(metric);
+                        auto caption = metric->findChild<QQuickItem *>("metricDetail"); QVERIFY(caption);
+                        QTRY_VERIFY(caption->height() > 0);
+                        QCOMPARE(caption->property("textFormat").toInt(), 0);
+                        QTRY_VERIFY(caption->property("contentWidth").toDouble() <= caption->width() + 1);
+                    }
+                    const char *name = screen == "Sources" ? "originGroup0" : "sleepOrigin0";
+                    QTRY_VERIFY(item(name));
+                    auto card = item(name);
+                    auto title = card->findChild<QQuickItem *>("originTitle"); QVERIFY(title);
+                    QCOMPARE(title->property("textFormat").toInt(), 0); // Text.PlainText; provider markup is literal.
+                    QVERIFY(title->property("text").toString().contains("<b>Synthetic</b>"));
+                    QVERIFY(title->property("contentWidth").toDouble() <= title->width() + 1);
+                    QVERIFY(card->height() > 0);
+                    auto scroll = item("pageScroll"); QVERIFY(scroll);
+                    QTest::qWait(30);
+                    QVERIFY(scroll->setProperty("contentY", qMax(0.0, scroll->property("contentHeight").toDouble() - scroll->height())));
+                    QTest::qWait(30);
+                    QVERIFY(snapshot("origins-" + screen.toLower() + '-' + appearance.toLower() + '-' + QString::number(size.width())));
+                }
+            }
+        }
+        m_model->setDemo(true);
+        QTRY_VERIFY(!item("sleepOrigin0"));
+        m_model->setDemo(false);
+        QTRY_VERIFY(item("sleepOrigin0"));
+        m_model->clearSession();
+        QTRY_VERIFY(!item("sleepOrigin0"));
+    }
+
+    void syntheticProviderGraphScaleAndAttribution() {
+        GoogleHealth::Summary summary{QDate(2026, 12, 25), {{0, {GoogleHealth::Status::Available, 20000}}}};
+        summary.history.insert(0, {10000, 13000, 12000, 20000, 24000, 18000, 16000});
+        summary.history.insert(1, {80, 84, 83, 90, 88, 81, 85});
+        QVERIFY(load(summary));
+        QTRY_VERIFY(m_window->isActive());
+        QVERIFY(page("Trends"));
+        for (const auto name : {"stepsHistory", "restingHistory"}) {
+            auto chart = item(name);
+            QVERIFY(chart);
+            QTRY_COMPARE(samples(chart).size(), 7);
+            const double low = chart->property("lowerBound").toDouble();
+            const double high = chart->property("upperBound").toDouble();
+            QVERIFY(high > low);
+            for (const auto &value : samples(chart))
+                QVERIFY(value.toDouble() >= low && value.toDouble() <= high);
+            auto label = chart->findChild<QObject *>("historyValues");
+            QVERIFY(label && label->property("text").toString().startsWith("Google Health"));
+            auto plot = chart->findChild<QQuickItem *>("historyPlot");
+            QVERIFY(plot);
+            auto grab = plot->grabToImage();
+            QVERIFY(grab);
+            QTRY_VERIFY(!grab->image().isNull());
+        }
+        QVERIFY(snapshot("synthetic-provider-trends"));
+    }
+};
+
+int main(int argc, char **argv) {
+    QGuiApplication app(argc, argv);
+    QQuickStyle::setStyle(QStringLiteral("Basic"));
+    qmlRegisterSingletonType<HealthModel>("Sable.Health", 1, 0, "HealthModel",
+        [](QQmlEngine *engine, QJSEngine *) -> QObject * { return new HealthModel(engine); });
+    UiTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+
+#include "ui_test.moc"

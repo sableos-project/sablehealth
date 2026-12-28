@@ -12,6 +12,14 @@ Button {
     implicitWidth: Math.max(48, contentItem.implicitWidth + 14)
     padding: 7
     focusPolicy: Qt.StrongFocus
+    function activateFromKey(event) {
+        if (!event.isAutoRepeat)
+            control.clicked()
+        event.accepted = true
+    }
+    Keys.priority: Keys.AfterItem
+    Keys.onReturnPressed: event => control.activateFromKey(event)
+    Keys.onEnterPressed: event => control.activateFromKey(event)
     contentItem: Text {
         text: control.text
         color: control.selected ? (control.accent.g > 0.5 ? "#000000" : "#FFFFFF") : control.ink

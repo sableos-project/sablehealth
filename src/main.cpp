@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "HealthModel.h"
 #include <QCommandLineParser>
+#include <QFile>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlError>
@@ -11,7 +13,7 @@
 int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("Sable Health"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.2.1"));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     QCommandLineParser parser;
     parser.addHelpOption();
@@ -20,7 +22,22 @@ int main(int argc, char *argv[]) {
     const QCommandLineOption size(QStringLiteral("size"), QStringLiteral("Test viewport WIDTHxHEIGHT."), QStringLiteral("size"));
     parser.addOption(smoke);
     parser.addOption(size);
+    const QCommandLineOption session(QStringLiteral("google-health-session"),
+        QStringLiteral("Read a single approved access token from stdin; developer session only."));
+    parser.addOption(session);
     parser.process(app);
+    if (parser.isSet(session)) {
+        if (parser.isSet(smoke))
+            return 2;
+        QFile input;
+        if (!input.open(stdin, QIODevice::ReadOnly))
+            return 2;
+        auto token = input.read(4097);
+        if (!GoogleHealth::validToken(token))
+            return 2;
+        HealthModel::seedSession(GoogleHealth::fetchSession(QDate::currentDate(), token));
+        token.fill('\0');
+    }
 
     QQmlApplicationEngine engine;
     bool qmlWarning = false;

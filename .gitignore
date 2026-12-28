@@ -14,3 +14,6 @@
 __pycache__/
 .coverage
 /.ci-gitleaks-source/
+/client_secret*.json
+/client-*.json
+/build-release/
