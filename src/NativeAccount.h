@@ -2,6 +2,7 @@
 #pragma once
 #include <QObject>
 #include <QNetworkAccessManager>
+#include <QPointer>
 #include <QTcpServer>
 #include <QTimer>
 #include <QUrl>
@@ -37,10 +38,11 @@ private:
     QString m_redirect;
     quint64 m_generation = 0;
     int m_identityAttempts = 0;
+    QPointer<QNetworkReply> m_identityReply;
     void receiveCallback();
     void exchange(const QByteArray &code);
     void checkIdentity();
-    bool retryIdentity(QNetworkReply *response);
+    bool retryIdentity(QNetworkReply *response, bool timedOut);
     void readReply(QNetworkReply *reply, std::function<void(QNetworkReply *, const QByteArray &)> complete);
     void fail(const QString &message);
 };

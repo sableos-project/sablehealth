@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "AccountHarness.h"
+#include <QSslConfiguration>
+#include <QSslSocket>
 using namespace NativeTest;
 
 class NativeAccountTest : public QObject {
@@ -280,11 +282,133 @@ private slots:
         if (!expire)
             account.disconnectAccount();
         QTRY_VERIFY(!account.pending());
-        QVERIFY(manager.identityReply);
-        manager.identityReply->deliver();
+        QVERIFY(!manager.identityReply || manager.identityReply->isFinished());
+        if (manager.identityReply)
+            manager.identityReply->deliver();
         QVERIFY(!account.connected());
         QVERIFY(account.token().isEmpty());
         QCOMPARE(authorized.count(), 0);
+    }
+    void identityUsesBoundedFreshHttpsRequests() {
+        Manager manager; manager.identityStatuses = {503, 200};
+        QUrl url;
+        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
+        account.authorize(QUrl::fromLocalFile(client.fileName())); callback(url, "code=synthetic");
+        QTRY_VERIFY(account.connected());
+        QCOMPARE(manager.identityRequests.size(), 2);
+        for (const auto &request : manager.identityRequests) {
+            QCOMPARE(request.url().scheme(), QStringLiteral("https"));
+            QVERIFY(!request.attribute(QNetworkRequest::Http2AllowedAttribute).toBool());
+            QCOMPARE(request.rawHeader("Connection"), QByteArray("close"));
+            QCOMPARE(request.transferTimeout(), 30000);
+            QCOMPARE(request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(), int(QNetworkRequest::ManualRedirectPolicy));
+            QVERIFY(request.sslConfiguration().peerVerifyMode() != QSslSocket::VerifyNone);
+        }
+        QCOMPARE(manager.tokenRequests.size(), 1);
+        QCOMPARE(manager.tokenRequests.first().transferTimeout(), 15000);
+        QVERIFY(!manager.tokenRequests.first().attribute(QNetworkRequest::Http2AllowedAttribute).isValid());
+    }
+
+    void identityDeadline_data() {
+        QTest::addColumn<QByteArray>("signal");
+        QTest::addColumn<QString>("phase");
+        QTest::newRow("pending") << QByteArray{} << QString("connection pending");
+        QTest::newRow("connecting") << QByteArray("socketStartedConnecting") << QString("connecting");
+        QTest::newRow("tls") << QByteArray("encrypted") << QString("TLS ready");
+        QTest::newRow("sent") << QByteArray("requestSent") << QString("request sent");
+        QTest::newRow("headers") << QByteArray("metaDataChanged") << QString("response headers received");
+    }
+
+    void identityDeadline() {
+        QFETCH(QByteArray, signal); QFETCH(QString, phase);
+        Manager manager; manager.identityDelay = 10000;
+        QUrl url;
+        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
+        QSignalSpy state(&account, &NativeAccount::stateChanged);
+        QSignalSpy authorized(&account, &NativeAccount::authorized);
+        account.authorize(QUrl::fromLocalFile(client.fileName())); callback(url, "code=synthetic");
+        for (int attempt = 1; attempt <= 2; ++attempt) {
+            QTRY_COMPARE(manager.identityCalls, attempt);
+            auto reply = manager.identityReply; QVERIFY(reply);
+            auto timer = reply->findChild<QTimer *>("identityRequestDeadline"); QVERIFY(timer);
+            QVERIFY(timer->isActive()); QCOMPARE(timer->interval(), 30000);
+            if (!signal.isEmpty()) QVERIFY(QMetaObject::invokeMethod(reply, signal.constData(), Qt::DirectConnection));
+            QVERIFY(QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
+            QVERIFY(!timer->isActive() && reply->isFinished());
+            QVERIFY(!account.connected() && account.token().isEmpty());
+        }
+        QTRY_VERIFY(!account.pending());
+        const auto caption = state.last().first().toString();
+        QVERIFY(caption.contains("Google request timed out"));
+        QVERIFY(caption.contains(phase)); QVERIFY(caption.contains("attempt 2/2"));
+        QVERIFY(!caption.contains("synthetic"));
+        QCOMPARE(authorized.count(), 0); QCOMPARE(manager.calls, 1);
+    }
+
+    void identityDeadlineRetryCanComplete() {
+        Manager manager; manager.identityDelay = 10000;
+        QUrl url;
+        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
+        QSignalSpy authorized(&account, &NativeAccount::authorized);
+        account.authorize(QUrl::fromLocalFile(client.fileName())); callback(url, "code=synthetic");
+        QTRY_COMPARE(manager.identityCalls, 1);
+        auto timer = manager.identityReply->findChild<QTimer *>("identityRequestDeadline"); QVERIFY(timer);
+        QVERIFY(QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
+        QVERIFY(!account.connected() && account.token().isEmpty());
+        QTRY_COMPARE(manager.identityCalls, 2);
+        manager.identityReply->deliver();
+        QTRY_VERIFY(account.connected());
+        QCOMPARE(authorized.count(), 1); QCOMPARE(manager.calls, 1);
+    }
+
+    void identityDeadlineStopsOnDisconnectAndCapsAtExpiry() {
+        Manager manager; manager.identityDelay = 10000;
+        auto body = QJsonDocument::fromJson(tokenBody()).object(); body["expires_in"] = 2;
+        manager.body = QJsonDocument(body).toJson();
+        QUrl url;
+        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
+        account.authorize(QUrl::fromLocalFile(client.fileName())); callback(url, "code=synthetic");
+        QTRY_COMPARE(manager.identityCalls, 1);
+        auto reply = manager.identityReply; QVERIFY(reply);
+        auto timer = reply->findChild<QTimer *>("identityRequestDeadline"); QVERIFY(timer);
+        QVERIFY(timer->isActive() && timer->interval() > 0 && timer->interval() <= 2000);
+        account.disconnectAccount();
+        QVERIFY(reply->isFinished()); QVERIFY(!timer->isActive());
+        QVERIFY(!account.pending() && !account.connected() && account.token().isEmpty());
+        QTest::qWait(550); QCOMPARE(manager.identityCalls, 1);
+    }
+
+    void identityDeadlineDoesNotRetryDeniedOrDeferredResponses_data() {
+        QTest::addColumn<int>("status");
+        for (int status : {302, 400, 401, 403, 429, 503})
+            QTest::newRow(qPrintable(QString::number(status))) << status;
+    }
+
+    void identityDeadlineDoesNotRetryDeniedOrDeferredResponses() {
+        QFETCH(int, status);
+        Manager manager; manager.identityDelay = 10000; manager.identityStatus = status;
+        if (status == 503) manager.identityRetryAfter = "30";
+        QUrl url;
+        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
+        QSignalSpy state(&account, &NativeAccount::stateChanged);
+        account.authorize(QUrl::fromLocalFile(client.fileName())); callback(url, "code=synthetic");
+        QTRY_COMPARE(manager.identityCalls, 1);
+        auto timer = manager.identityReply->findChild<QTimer *>("identityRequestDeadline"); QVERIFY(timer);
+        QVERIFY(QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
+        QTRY_VERIFY(!account.pending());
+        QCOMPARE(manager.identityCalls, 1);
+        QVERIFY(!account.connected() && account.token().isEmpty());
+        QVERIFY(state.last().first().toString().contains(QStringLiteral("HTTP %1").arg(status)));
     }
 };
 QTEST_GUILESS_MAIN(NativeAccountTest)

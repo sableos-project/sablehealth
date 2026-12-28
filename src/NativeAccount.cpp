@@ -3,6 +3,7 @@
 #include "GoogleHealth.h"
 #include <QCryptographicHash>
 #include <QDesktopServices>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -60,6 +61,40 @@ QString responseFailure(QNetworkReply *reply, const QByteArray &body) {
     default: return QStringLiteral("Network error %1").arg(int(reply->error()));
     }
 }
+
+struct IdentityProgress {
+    QElapsedTimer elapsed;
+    QString phase = QStringLiteral("connection pending");
+    bool timedOut = false;
+};
+
+std::shared_ptr<IdentityProgress> observeIdentity(QNetworkReply *reply, int timeout) {
+    auto progress = std::make_shared<IdentityProgress>();
+    progress->elapsed.start();
+    QObject::connect(reply, &QNetworkReply::socketStartedConnecting, reply, [progress] {
+        progress->phase = QStringLiteral("connecting");
+    });
+    QObject::connect(reply, &QNetworkReply::encrypted, reply, [progress] {
+        progress->phase = QStringLiteral("TLS ready");
+    });
+    QObject::connect(reply, &QNetworkReply::requestSent, reply, [progress] {
+        progress->phase = QStringLiteral("request sent");
+    });
+    QObject::connect(reply, &QNetworkReply::metaDataChanged, reply, [progress] {
+        progress->phase = QStringLiteral("response headers received");
+    });
+    auto *timer = new QTimer(reply);
+    timer->setObjectName(QStringLiteral("identityRequestDeadline"));
+    timer->setSingleShot(true);
+    QObject::connect(reply, &QNetworkReply::finished, timer, &QTimer::stop);
+    QObject::connect(timer, &QTimer::timeout, reply, [timer, reply, progress] {
+        timer->stop();
+        progress->timedOut = true;
+        reply->abort();
+    });
+    timer->start(timeout);
+    return progress;
+}
 }
 
 NativeAccount::NativeAccount(QObject *parent)
@@ -112,6 +147,10 @@ void NativeAccount::disconnectAccount() {
     m_deadline.stop();
     m_expiry.stop();
     m_identityAttempts = 0;
+    auto identityReply = m_identityReply;
+    m_identityReply = nullptr;
+    if (identityReply && !identityReply->isFinished())
+        identityReply->abort();
     for (auto *buffer : {&m_client, &m_secret, &m_state, &m_verifier, &m_token, &m_candidate}) {
         buffer->fill('\0');
         buffer->clear();
@@ -276,23 +315,38 @@ void NativeAccount::readReply(QNetworkReply *reply,
 }
 
 void NativeAccount::checkIdentity() {
+    const int timeout = std::min({30000, m_deadline.remainingTime(), m_expiry.remainingTime()});
+    if (timeout <= 0) {
+        fail(QStringLiteral("Authorization expired · Connect again"));
+        return;
+    }
     ++m_identityAttempts;
     emit stateChanged(QStringLiteral("Checking Google Health account connection"));
+    // Small profile reads use a fresh HTTPS/HTTP1 connection, not a reused HTTP2 session.
+    m_network->clearConnectionCache();
     QNetworkRequest request(QUrl(QStringLiteral("https://health.googleapis.com/v4/users/me/identity")));
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    request.setTransferTimeout(15000);
+    request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+    request.setRawHeader("Connection", "close");
+    request.setTransferTimeout(timeout);
     request.setRawHeader("Authorization", "Bearer " + m_candidate);
     request.setRawHeader("Accept", "application/json");
     auto *reply = m_network->get(request);
-    readReply(reply, [this](QNetworkReply *response, const QByteArray &body) {
+    m_identityReply = reply;
+    const auto progress = observeIdentity(reply, timeout);
+    readReply(reply, [this, progress](QNetworkReply *response, const QByteArray &body) {
         const auto status = response->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const bool timedOut = progress->timedOut || response->error() == QNetworkReply::TimeoutError;
         if (status == 400 && safeReason(body) == "ACCOUNT_NOT_LINKED") {
             fail(QStringLiteral("Link this personal account in the Google Health app, then Connect again"));
             return;
         }
-        if (retryIdentity(response))
+        if (retryIdentity(response, timedOut))
             return;
-        const auto failure = responseFailure(response, body);
+        const auto failure = timedOut && (!status || status == 200)
+            ? QStringLiteral("Google request timed out · %1 · attempt %2/2 · %3s")
+                .arg(progress->phase).arg(m_identityAttempts).arg(progress->elapsed.elapsed() / 1000)
+            : responseFailure(response, body);
         if (!failure.isEmpty()) {
             fail(QStringLiteral("Google Health account could not be verified · ") + failure);
             return;
@@ -318,12 +372,12 @@ void NativeAccount::checkIdentity() {
     });
 }
 
-bool NativeAccount::retryIdentity(QNetworkReply *response) {
+bool NativeAccount::retryIdentity(QNetworkReply *response, bool timedOut) {
     const int status = response->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const bool transient = QList<int>{500, 502, 503, 504}.contains(status)
-        || (!status && QList<QNetworkReply::NetworkError>{QNetworkReply::TimeoutError,
+        || ((!status || status == 200) && (timedOut || QList<QNetworkReply::NetworkError>{QNetworkReply::TimeoutError,
              QNetworkReply::TemporaryNetworkFailureError, QNetworkReply::RemoteHostClosedError,
-             QNetworkReply::NetworkSessionFailedError}.contains(response->error()));
+             QNetworkReply::NetworkSessionFailedError}.contains(response->error())));
     if (!transient || response->error() == QNetworkReply::SslHandshakeFailedError
         || response->hasRawHeader("Retry-After") || m_identityAttempts >= 2
         || m_deadline.remainingTime() <= 500 || m_expiry.remainingTime() <= 500)

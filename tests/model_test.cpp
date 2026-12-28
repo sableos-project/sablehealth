@@ -162,8 +162,17 @@ private slots:
         QCOMPARE(reads, 0);
     }
 
+    void noHealthReadsDuringIdentityRetry_data() {
+        QTest::addColumn<bool>("hardTimeout");
+        QTest::newRow("temporary-http") << false;
+        QTest::newRow("identity-deadline") << true;
+    }
+
     void noHealthReadsDuringIdentityRetry() {
-        Manager manager; manager.identityStatuses = {503, 200};
+        QFETCH(bool, hardTimeout);
+        Manager manager;
+        if (hardTimeout) manager.identityDelay = 10000;
+        else manager.identityStatuses = {503, 200};
         QUrl auth;
         NativeAccount account(&manager, [&](const QUrl &value) { auth = value; return true; });
         std::atomic_int reads{0};
@@ -174,6 +183,12 @@ private slots:
         QTemporaryFile client; QVERIFY(client.open());
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
         model.connectGoogle(QUrl::fromLocalFile(client.fileName())); callback(auth, "code=synthetic");
+        if (hardTimeout) {
+            QTRY_COMPARE(manager.identityCalls, 1);
+            auto timer = manager.identityReply->findChild<QTimer *>("identityRequestDeadline"); QVERIFY(timer);
+            QVERIFY(QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
+            manager.identityDelay = 0;
+        }
         QTRY_VERIFY(model.sessionStatus().contains("Retrying verification once"));
         QCOMPARE(reads.load(), 0);
         QVERIFY(!model.connected() && !model.sessionActive() && model.busy());

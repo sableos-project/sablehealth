@@ -336,7 +336,7 @@ private slots:
     void identityFailureRemainsReadableAndConnectAvailable() {
         auto account = m_model->findChild<NativeAccount *>();
         QVERIFY(account);
-        const auto message = QStringLiteral("Google Health account could not be verified · HTTP 403 · SERVICE_DISABLED");
+        const auto message = QStringLiteral("Google Health account could not be verified · Google request timed out · response headers received · attempt 2/2 · 30s");
         account->stateChanged(message);
         for (const auto &size : {QSize(411, 411), QSize(549, 549), QSize(432, 960)}) {
             m_window->resize(size);

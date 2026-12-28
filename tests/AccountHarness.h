@@ -53,6 +53,8 @@ public:
     int identityStatus = 200;
     int identityDelay = 0;
     int identityCalls = 0;
+    QList<QNetworkRequest> identityRequests;
+    QList<QNetworkRequest> tokenRequests;
     QList<int> identityStatuses;
     int tokenStatus = 200;
     QNetworkReply::NetworkError identityError = QNetworkReply::NoError;
@@ -62,6 +64,7 @@ public:
     QNetworkReply *createRequest(Operation operation, const QNetworkRequest &request, QIODevice *data) override {
         if (operation == GetOperation) {
             ++identityCalls;
+            identityRequests.append(request);
             Q_ASSERT(request.url().toString() == "https://health.googleapis.com/v4/users/me/identity");
             Q_ASSERT(request.rawHeader("Authorization") == "Bearer synthetic.token");
             Q_ASSERT(!data);
@@ -72,6 +75,7 @@ public:
             return identityReply;
         }
         ++calls;
+        tokenRequests.append(request);
         Q_ASSERT(operation == PostOperation);
         Q_ASSERT(request.url().toString() == "https://oauth2.googleapis.com/token");
         Q_ASSERT(data);

@@ -19,3 +19,5 @@ SH-N1 phone follow-up: compact live stage totals and specific temperature valida
 SH-N1 temperature resolution now handles multiple records transparently in the existing card instead of adding source configuration. New-head hosted and phone qualification remain separate; exact Apple/Fitbit attribution remains open.
 
 SH-N1 verification follow-up adds precise private-safe connection diagnostics and one bounded retry for temporary identity GET failures. Identity verification and read-only consent remain required. Live Google verification failure is not yet reproduced by the author; exact provider/device cause awaits the detailed caption.
+
+SH-N1 identity timeout follow-up targets the now-observed authenticated profile timeout with fresh HTTPS/HTTP1 requests, hard 30-second attempt bounds and cancellation-safe diagnostics. Actual protocol cause and new-head physical recovery remain unqualified; no broader OS or Android work is included.
