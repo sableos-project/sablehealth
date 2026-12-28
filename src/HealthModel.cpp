@@ -361,7 +361,8 @@ QVariantMap HealthModel::metric(int id, bool demoMode, bool live) const {
         if (metric.stale)
             result["detail"] = readingDetail(metric);
         else if (!metric.origin.isEmpty())
-            result["detail"] = result["detail"].toString() + QStringLiteral(" · ") + metric.origin;
+            result["detail"] = result["detail"].toString().replace(QStringLiteral(" · all sources"), QString{})
+                + QStringLiteral(" · ") + metric.origin;
         break;
     case Status::Denied: result["detail"] = QStringLiteral("Access not granted or expired"); break;
     case Status::Multiple:

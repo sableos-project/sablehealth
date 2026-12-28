@@ -436,6 +436,7 @@ private slots:
         QVERIFY(model.sourceSleepNote().contains("not added together"));
         QVERIFY(model.sourceSleepNote().contains("4 more"));
         QVERIFY(model.metric(2, false).value("detail").toString().contains("Apple Health"));
+        QVERIFY(!model.metric(2, false).value("detail").toString().contains("all sources"));
         QVERIFY(model.metric(3, false).value("detail").toString().contains("Apple Health"));
         QSignalSpy changed(&model, &HealthModel::sessionChanged);
         model.setDemo(true);

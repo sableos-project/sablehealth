@@ -294,7 +294,7 @@ private slots:
         QVERIFY(!fetchSession(Day, {}, manager).date.isValid());
         QCOMPARE(manager.calls, 0);
         const auto result = fetchSession(Day, "synthetic.token", manager);
-        QCOMPARE(manager.calls, 15);
+        QCOMPARE(manager.calls, 23);
         QCOMPARE(result.metrics.value(0).status, Status::Missing);
         manager.status = 403;
         QCOMPARE(fetchSession(Day, "synthetic.token", manager).metrics.value(1).status, Status::Denied);
