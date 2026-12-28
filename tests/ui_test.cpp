@@ -362,6 +362,7 @@ private slots:
         summary.origins = {{"Apple Health · <b>Synthetic</b>", {2, 4}, 2}, {"Fitbit · Synthetic tracker", {2}, 1}};
         summary.sleepRecords = {{"Apple Health · <b>Synthetic</b>", "23:00 – 07:00", 420, true}, {"Fitbit · Synthetic tracker", "23:20 – 07:20", 400, false}};
         summary.sourceCategories = 8; summary.sourceRecordCount = 3;
+        summary.metrics[2].origin = QStringLiteral("Apple Health · ") + QString(80, 'W');
         QVERIFY(load(summary));
         for (const auto &size : {QSize(411, 411), QSize(549, 549), QSize(432, 960)}) {
             m_window->resize(size);
@@ -370,6 +371,14 @@ private slots:
                 QVERIFY(m_health->setProperty("appearance", appearance));
                 for (const auto &screen : {QStringLiteral("Sources"), QStringLiteral("Sleep")}) {
                     QVERIFY(page(screen));
+                    if (screen == "Sleep") {
+                        auto metrics = item("detailCards"); QVERIFY(metrics);
+                        auto metric = findItem(metrics, QStringLiteral("metricCard2")); QVERIFY(metric);
+                        auto caption = metric->findChild<QQuickItem *>("metricDetail"); QVERIFY(caption);
+                        QTRY_VERIFY(caption->height() > 0);
+                        QCOMPARE(caption->property("textFormat").toInt(), 0);
+                        QTRY_VERIFY(caption->property("contentWidth").toDouble() <= caption->width() + 1);
+                    }
                     const char *name = screen == "Sources" ? "originGroup0" : "sleepOrigin0";
                     QTRY_VERIFY(item(name));
                     auto card = item(name);

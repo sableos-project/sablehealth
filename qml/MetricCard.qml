@@ -47,10 +47,11 @@ Rectangle {
             width: column.width
         }
         Label {
+            objectName: "metricDetail"
             textFormat: Text.PlainText
             text: card.metric.detail
             color: card.secondary
-            wrapMode: Text.WordWrap
+            wrapMode: Text.Wrap
             width: column.width
         }
         Rectangle {
