@@ -392,6 +392,26 @@ private slots:
             QTest::newRow(qPrintable(QString::number(status))) << status;
     }
 
+    void identityDeadlineRejectsLateCompletionBeforeTimerDelivery() {
+        Manager manager; manager.identityDelay = 10000;
+        auto body = QJsonDocument::fromJson(tokenBody()).object(); body["expires_in"] = 1;
+        manager.body = QJsonDocument(body).toJson();
+        QUrl url;
+        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
+        QSignalSpy state(&account, &NativeAccount::stateChanged);
+        QSignalSpy authorized(&account, &NativeAccount::authorized);
+        account.authorize(QUrl::fromLocalFile(client.fileName())); callback(url, "code=synthetic");
+        QTRY_COMPARE(manager.identityCalls, 1);
+        QTest::qSleep(1100); // No event delivery: the reply beats the queued timeout callback.
+        manager.identityReply->deliver();
+        QVERIFY(!account.pending() && !account.connected() && account.token().isEmpty());
+        QCOMPARE(authorized.count(), 0); QCOMPARE(manager.identityCalls, 1);
+        QVERIFY(state.last().first().toString().contains("Google request timed out"));
+        QVERIFY(state.last().first().toString().contains("attempt 1/2"));
+    }
+
     void identityDeadlineDoesNotRetryDeniedOrDeferredResponses() {
         QFETCH(int, status);
         Manager manager; manager.identityDelay = 10000; manager.identityStatus = status;

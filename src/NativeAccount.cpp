@@ -86,6 +86,7 @@ std::shared_ptr<IdentityProgress> observeIdentity(QNetworkReply *reply, int time
     auto *timer = new QTimer(reply);
     timer->setObjectName(QStringLiteral("identityRequestDeadline"));
     timer->setSingleShot(true);
+    timer->setTimerType(Qt::PreciseTimer);
     QObject::connect(reply, &QNetworkReply::finished, timer, &QTimer::stop);
     QObject::connect(timer, &QTimer::timeout, reply, [timer, reply, progress] {
         timer->stop();
@@ -107,6 +108,8 @@ NativeAccount::NativeAccount(QNetworkAccessManager *network, Browser browser, QO
     : QObject(parent), m_network(network), m_browser(std::move(browser)) {
     m_deadline.setSingleShot(true);
     m_expiry.setSingleShot(true);
+    m_deadline.setTimerType(Qt::PreciseTimer);
+    m_expiry.setTimerType(Qt::PreciseTimer);
     connect(&m_server, &QTcpServer::newConnection, this, &NativeAccount::receiveCallback);
     connect(&m_deadline, &QTimer::timeout, this, [this] { fail(QStringLiteral("Authorization timed out")); });
     connect(&m_expiry, &QTimer::timeout, this, [this] { fail(QStringLiteral("Session expired · Connect again")); });
@@ -334,9 +337,10 @@ void NativeAccount::checkIdentity() {
     auto *reply = m_network->get(request);
     m_identityReply = reply;
     const auto progress = observeIdentity(reply, timeout);
-    readReply(reply, [this, progress](QNetworkReply *response, const QByteArray &body) {
+    readReply(reply, [this, progress, timeout](QNetworkReply *response, const QByteArray &body) {
         const auto status = response->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        const bool timedOut = progress->timedOut || response->error() == QNetworkReply::TimeoutError;
+        const bool timedOut = progress->timedOut || progress->elapsed.hasExpired(timeout)
+            || response->error() == QNetworkReply::TimeoutError;
         if (status == 400 && safeReason(body) == "ACCOUNT_NOT_LINKED") {
             fail(QStringLiteral("Link this personal account in the Google Health app, then Connect again"));
             return;
