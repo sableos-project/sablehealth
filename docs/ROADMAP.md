@@ -15,3 +15,5 @@ Sibling repositories unchanged; do not reopen prior Android M8-G technical accep
 SH-N1 reader follow-up: one native Sync now flow; Today/Yesterday date selection with provider-local wake-day sleep; bounded three-request concurrency and range-based history; explicit partial/error/previous-reading states. Host qualification and owner physical/API acceptance remain separate. The Android runtime is outside this follow-up. See SH_N1.md for bounds, privacy and remaining source-attribution limits.
 
 SH-N1 phone follow-up: compact live stage totals and specific temperature validation captions. Wake-date acquisition, daily vitals and both history graphs are owner-observed; temperature cause, exact source attribution and new-head acceptance remain open.
+
+SH-N1 temperature resolution now handles multiple records transparently in the existing card instead of adding source configuration. New-head hosted and phone qualification remain separate; exact Apple/Fitbit attribution remains open.

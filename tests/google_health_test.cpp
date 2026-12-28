@@ -353,8 +353,68 @@ private slots:
         QVERIFY(issueText(wrongDate).contains("date differs"));
         const QJsonObject point{{"dailySleepTemperatureDerivations", complete}};
         const auto duplicate = parse(13, Day, {200, encode({{"dataPoints", QJsonArray{point, point}}})});
-        QCOMPARE(duplicate.issue, Issue::MultipleDailyRecords);
-        QVERIFY(issueText(duplicate).contains("Multiple daily records"));
+        QCOMPARE(duplicate.status, Status::Multiple);
+        QCOMPARE(duplicate.recordCount, 2);
+        QCOMPARE(duplicate.readings, QList<qint64>({9950}));
+        QVERIFY(hasReadings(duplicate));
+        const QJsonObject resting{{"dailyRestingHeartRate", QJsonObject{{"date", date}, {"beatsPerMinute", "61"}}}};
+        const auto otherDuplicate = parse(4, Day, sleepRows({resting, resting}));
+        QCOMPARE(otherDuplicate.issue, Issue::MultipleDailyRecords);
+        QVERIFY(issueText(otherDuplicate).contains("Multiple daily records"));
+    }
+
+    void multipleTemperatureRecordsAreNotAveragedOrSelected() {
+        const auto point = [&](double nightly, const QJsonValue &baseline, QDate day = Day) {
+            return QJsonObject{{"dailySleepTemperatureDerivations", QJsonObject{
+                {"date", civil(day).value("date")}, {"nightlyTemperatureCelsius", nightly},
+                {"baselineTemperatureCelsius", baseline}}}};
+        };
+        const auto first = point(33.5, 34.0);
+        const auto second = point(31.25, 31.0);
+        const auto parseRows = [&](const QJsonArray &rows) { return parse(13, Day, sleepRows(rows)); };
+        auto metric = parseRows({second, first});
+        QCOMPARE(metric.status, Status::Multiple);
+        QCOMPARE(metric.value, -1); // No single representative value is invented.
+        QCOMPARE(metric.readings, QList<qint64>({9950, 10025}));
+        QCOMPARE(metric.recordCount, 2);
+        QCOMPARE(metric.missingBaselines, 0);
+        QCOMPARE(parseRows({first, second}).readings, metric.readings);
+        QCOMPARE(parseRows({first, point(32.5, 33.0)}).readings, QList<qint64>({9950}));
+        const auto noBaseline = point(33.0, QJsonValue(QJsonValue::Null));
+        metric = parseRows({first, noBaseline});
+        QCOMPARE(metric.status, Status::Multiple);
+        QCOMPARE(metric.readings, QList<qint64>({9950}));
+        QCOMPARE(metric.recordCount, 2);
+        QCOMPARE(metric.missingBaselines, 1);
+        QCOMPARE(parseRows({noBaseline, noBaseline}).issue, Issue::BaselineUnavailable);
+        QCOMPARE(parseRows({}).status, Status::Missing);
+        QCOMPARE(parseRows({first, point(30.0, 31.0, Day.addDays(-1))}).issue, Issue::WrongRecordDate);
+        QCOMPARE(parseRows({first, point(30.0, "invalid")}).issue, Issue::TemperatureFields);
+        QCOMPARE(parseRows({first, point(100.0, 30.0)}).issue, Issue::TemperatureDifference);
+        QJsonArray tooMany;
+        for (int i = 0; i < 201; ++i)
+            tooMany.append(first);
+        QCOMPARE(parseRows(tooMany).issue, Issue::Incomplete);
+        QVERIFY(!hasReadings({Status::Multiple}));
+        QVERIFY(!hasReadings({Status::Held}));
+
+        FakeManager manager;
+        int pages = 0;
+        manager.handler = [&](const QNetworkRequest &request, const QByteArray &) {
+            if (!request.url().path().contains("/daily-sleep-temperature-derivations/"))
+                return Response{200, "{}"};
+            ++pages;
+            return request.url().query().contains("pageToken") ? sleepRows({second})
+                : Response{200, encode({{"dataPoints", QJsonArray{first}}, {"nextPageToken", "synthetic-temperature-page"}})};
+        };
+        const auto result = fetchSession(Day, "synthetic.token", manager);
+        QCOMPARE(pages, 2);
+        QCOMPARE(result.requestCount, 16);
+        QVERIFY(manager.peak <= 3);
+        QCOMPARE(result.metrics.value(13).readings, QList<qint64>({9950, 10025}));
+        QVERIFY(result.metrics.value(13).fetchedAt.isValid());
+        QVERIFY(result.fetchedAt.isValid());
+        QVERIFY(!result.incomplete);
     }
 
     void boundedParallelRefreshAndHistory() {

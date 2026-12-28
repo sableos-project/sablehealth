@@ -179,6 +179,28 @@ private slots:
         QCOMPARE(zero.metric(13, false).value("value").toString(), QString::fromUtf8("0.00 °F"));
     }
 
+    void multipleTemperaturePresentationIsBoundedAndExplicit() {
+        GoogleHealth::Metric metric{GoogleHealth::Status::Multiple};
+        metric.readings = {9950, 10025}; metric.recordCount = 3; metric.missingBaselines = 1;
+        GoogleHealth::Summary summary{QDate(2026, 12, 25), {{13, metric}}};
+        HealthModel::seedSession(summary);
+        HealthModel model;
+        const auto view = model.metric(13, false);
+        QCOMPARE(view.value("value").toString(), QString::fromUtf8("-0.90 °F · 0.45 °F"));
+        QVERIFY(view.value("multiple").toBool());
+        QVERIFY(view.value("detail").toString().contains("3 daily records"));
+        QVERIFY(view.value("detail").toString().contains("1 without baseline"));
+        QVERIFY(view.value("detail").toString().contains("sources not identified"));
+        metric.readings = {9900, 9920, 9940, 9960, 9980, 10000}; metric.recordCount = 8; metric.missingBaselines = 2;
+        summary.metrics[13] = metric; HealthModel::seedSession(summary);
+        HealthModel many;
+        QVERIFY(many.metric(13, false).value("value").toString().contains("+2 more variations"));
+        QVERIFY(!many.metric(13, false).value("value").toString().contains("0.00"));
+        metric.readings.clear(); summary.metrics[13] = metric; HealthModel::seedSession(summary);
+        HealthModel empty;
+        QCOMPARE(empty.metric(13, false).value("value").toString(), QString::fromUtf8("—"));
+    }
+
     void asynchronousRefreshAndDisconnect() {
         Manager manager;
         QUrl auth;
@@ -272,20 +294,26 @@ private slots:
             if (mode.load() == 0) {
                 result.metrics[0] = {GoogleHealth::Status::Available, 1234};
                 result.metrics[2] = {GoogleHealth::Status::Available, 462};
+                result.metrics[13] = {GoogleHealth::Status::Multiple};
+                result.metrics[13].readings = {9950, 10025};
+                result.metrics[13].recordCount = 2;
                 result.fetchedAt = QDateTime::currentDateTimeUtc();
                 result.metrics[0].fetchedAt = result.fetchedAt;
                 result.metrics[2].fetchedAt = result.fetchedAt;
+                result.metrics[13].fetchedAt = result.fetchedAt;
                 result.history[0] = {1, 2, 3, 4, 5, 6, 7};
                 result.descriptions[3] = "LIGHT 282m";
                 result.descriptions[10] = "23:10 – 07:30";
             } else if (mode.load() == 1) {
                 result.metrics[0] = {GoogleHealth::Status::Held, -1, false, GoogleHealth::Issue::TimeLimit};
                 result.metrics[2] = {GoogleHealth::Status::Held, -1, false, GoogleHealth::Issue::Http, 400};
+                result.metrics[13] = {GoogleHealth::Status::Held, -1, false, GoogleHealth::Issue::Timeout};
                 result.incomplete = true;
                 result.incompleteHistory.insert(0);
             } else {
                 result.metrics[0] = {};
                 result.metrics[2] = {};
+                result.metrics[13] = {};
             }
             return result;
         });
@@ -298,6 +326,8 @@ private slots:
         QTRY_VERIFY(model.connected() && !model.busy());
         QVERIFY(model.sessionStatus().contains(QDate::currentDate().toString(Qt::ISODate)));
         QCOMPARE(model.metric(0, false).value("value").toString(), QStringLiteral("1234"));
+        const auto temperatures = model.metric(13, false).value("value").toString();
+        QVERIFY(temperatures.contains("0.45"));
         mode.store(1);
         model.refresh();
         QTRY_VERIFY(!model.busy());
@@ -306,12 +336,16 @@ private slots:
         QVERIFY(model.metric(0, false).value("detail").toString().contains("Previous reading"));
         QVERIFY(model.metric(3, false).value("detail").toString().contains("HTTP 400"));
         QVERIFY(model.metric(10, false).value("detail").toString().contains("Previous reading"));
+        QCOMPARE(model.metric(13, false).value("value").toString(), temperatures);
+        QVERIFY(model.metric(13, false).value("detail").toString().contains("Previous reading"));
+        QVERIFY(model.metric(13, false).value("detail").toString().contains("2 daily records"));
         QVERIFY(model.historyStale(0));
         QCOMPARE(model.history(0, false).size(), 7);
         mode.store(2);
         model.refresh();
         QTRY_VERIFY(!model.busy());
         QCOMPARE(model.metric(0, false).value("value").toString(), QString::fromUtf8("—"));
+        QCOMPARE(model.metric(13, false).value("value").toString(), QString::fromUtf8("—"));
         QVERIFY(model.history(0, false).isEmpty());
         mode.store(0);
         model.refresh();
@@ -322,6 +356,7 @@ private slots:
         QVERIFY(model.sessionStatus().contains(QDate::currentDate().addDays(-1).toString(Qt::ISODate)));
         QCOMPARE(model.metric(0, false).value("value").toString(), QString::fromUtf8("—"));
         QVERIFY(!model.historyStale(0));
+        QCOMPARE(model.metric(13, false).value("value").toString(), QString::fromUtf8("—"));
         model.clearSession();
         QVERIFY(!model.sessionActive());
     }

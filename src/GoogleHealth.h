@@ -15,7 +15,7 @@
 class QNetworkAccessManager;
 
 namespace GoogleHealth {
-enum class Status { Missing, Available, Held, Denied };
+enum class Status { Missing, Available, Held, Denied, Multiple };
 enum class Issue {
     None, Timeout, TimeLimit, Cancelled, Network, Http, InvalidResponse, Incomplete,
     MultipleDailyRecords, WrongRecordDate, BaselineUnavailable, TemperatureFields, TemperatureDifference
@@ -28,6 +28,9 @@ struct Metric {
     int httpStatus = 0;
     bool stale = false;
     QDateTime fetchedAt;
+    QList<qint64> readings; // Distinct normalized temperature variations, never a combined baseline.
+    int recordCount = 0;
+    int missingBaselines = 0;
 };
 struct Summary {
     QDate date;
@@ -61,5 +64,6 @@ Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager 
 Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager,
                      const std::function<bool()> &cancelled, ReadLimits limits);
 QString issueText(const Metric &metric);
+bool hasReadings(const Metric &metric);
 bool validToken(const QByteArray &token);
 }

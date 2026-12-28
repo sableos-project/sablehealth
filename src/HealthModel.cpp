@@ -31,7 +31,7 @@ void retainPrevious(const GoogleHealth::Summary &previous, GoogleHealth::Summary
         return;
     for (auto it = next.metrics.begin(); it != next.metrics.end(); ++it) {
         const auto old = previous.metrics.value(it.key());
-        if (it->status != GoogleHealth::Status::Held || old.status != GoogleHealth::Status::Available)
+        if (it->status != GoogleHealth::Status::Held || !GoogleHealth::hasReadings(old))
             continue;
         auto retained = old;
         retained.stale = true;
@@ -58,6 +58,27 @@ QString readingDetail(const GoogleHealth::Metric &metric) {
     const auto issue = GoogleHealth::issueText(metric);
     return metric.stale ? QStringLiteral("Previous reading · %1 · %2")
                          .arg(metric.fetchedAt.toLocalTime().toString("HH:mm"), issue) : issue;
+}
+
+QString multipleValues(int id, const GoogleHealth::Metric &metric) {
+    QStringList values;
+    for (qsizetype i = 0; i < qMin(qsizetype(4), metric.readings.size()); ++i)
+        values.append(displayValue(id, metric.readings[i]));
+    if (values.isEmpty())
+        return QString::fromUtf8("—");
+    auto text = values.join(QStringLiteral(" · "));
+    if (metric.readings.size() > 4)
+        text += QStringLiteral("\n+%1 more variations").arg(metric.readings.size() - 4);
+    return text;
+}
+
+QString multipleDetail(const GoogleHealth::Metric &metric) {
+    auto text = QStringLiteral("Google Health · %1 daily records · sources not identified").arg(metric.recordCount);
+    if (metric.missingBaselines)
+        text += QStringLiteral(" · %1 without baseline").arg(metric.missingBaselines);
+    if (metric.stale)
+        text += QStringLiteral(" · ") + readingDetail(metric);
+    return text;
 }
 }
 
@@ -245,6 +266,7 @@ QVariantMap HealthModel::metric(int id, bool demoMode, bool live) const {
         {QStringLiteral("value"), QString::fromUtf8(sh_widget_value(id, demoMode))},
         {QStringLiteral("detail"), QString::fromUtf8(sh_widget_detail(id, demoMode))},
         {QStringLiteral("graph"), sh_widget_graph(id, demoMode)},
+        {QStringLiteral("multiple"), false},
     };
     if (demoMode || !live || !sessionActive())
         return result;
@@ -285,6 +307,11 @@ QVariantMap HealthModel::metric(int id, bool demoMode, bool live) const {
             result["detail"] = readingDetail(metric);
         break;
     case Status::Denied: result["detail"] = QStringLiteral("Access not granted or expired"); break;
+    case Status::Multiple:
+        result["value"] = multipleValues(id, metric);
+        result["detail"] = multipleDetail(metric);
+        result["multiple"] = true;
+        break;
     case Status::Held: result["detail"] = readingDetail(metric); break;
     case Status::Missing:
         result["detail"] = metric.issue == GoogleHealth::Issue::BaselineUnavailable

@@ -174,6 +174,38 @@ Metric temperature(const QJsonObject &row) {
     return result;
 }
 
+Metric temperatureRecords(QDate date, const QJsonArray &rows) {
+    if (rows.isEmpty())
+        return {};
+    if (rows.size() > 200)
+        return {Status::Held, -1, false, Issue::Incomplete};
+    Metric result{Status::Multiple};
+    QSet<qint64> distinct;
+    for (const auto &entry : rows) {
+        const auto row = entry.toObject().value("dailySleepTemperatureDerivations").toObject();
+        if (row.value("date").toObject() != civil(date).value("date").toObject())
+            return {Status::Held, -1, false, Issue::WrongRecordDate};
+        const auto value = temperature(row);
+        if (value.status == Status::Held)
+            return value;
+        ++result.recordCount;
+        if (value.status == Status::Missing)
+            ++result.missingBaselines;
+        else
+            distinct.insert(value.value);
+    }
+    if (distinct.isEmpty())
+        return {Status::Missing, -1, false, Issue::BaselineUnavailable};
+    result.readings = distinct.values();
+    std::sort(result.readings.begin(), result.readings.end());
+    if (result.recordCount == 1) {
+        result.status = Status::Available;
+        result.value = result.readings.first();
+        result.readings.clear();
+    }
+    return result;
+}
+
 QString stageTotal(const QString &kind, qint64 minutes) {
     auto label = kind == "REM" ? kind : kind.toLower();
     label[0] = label[0].toUpper();
@@ -183,6 +215,8 @@ QString stageTotal(const QString &kind, qint64 minutes) {
 }
 
 Metric daily(int id, QDate date, const QJsonArray &rows) {
+    if (id == 13)
+        return temperatureRecords(date, rows);
     if (rows.isEmpty())
         return {};
     if (rows.size() != 1)
@@ -191,8 +225,6 @@ Metric daily(int id, QDate date, const QJsonArray &rows) {
     const auto row = rows.first().toObject().value(spec.group).toObject();
     if (row.value("date").toObject() != civil(date).value("date").toObject())
         return {Status::Held, -1, false, Issue::WrongRecordDate};
-    if (id == 13)
-        return temperature(row);
     auto result = normalized(id, row.value(spec.field));
     result.estimated = row.value("estimated").toBool();
     return result;
@@ -363,7 +395,7 @@ Summary read(QDate date, const Fetch &fetch) {
             break;
         }
         auto metric = parse(id, date, response);
-        if (metric.status == Status::Available)
+        if (hasReadings(metric))
             metric.fetchedAt = QDateTime::currentDateTimeUtc();
         if (metric.status == Status::Held)
             result.incomplete = true;
@@ -400,12 +432,16 @@ Summary read(QDate date, const Fetch &fetch) {
         }
     }
     for (const auto &metric : result.metrics) {
-        if (metric.status == Status::Available) {
+        if (hasReadings(metric)) {
             result.fetchedAt = QDateTime::currentDateTimeUtc();
             break;
         }
     }
     return result;
+}
+
+bool hasReadings(const Metric &metric) {
+    return metric.status == Status::Available || (metric.status == Status::Multiple && !metric.readings.isEmpty());
 }
 
 bool validToken(const QByteArray &token) {

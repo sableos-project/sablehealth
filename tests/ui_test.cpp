@@ -302,6 +302,37 @@ private slots:
         }
     }
 
+    void multipleTemperaturesStayCompact() {
+        GoogleHealth::Metric metric{GoogleHealth::Status::Multiple};
+        metric.readings = {9950, 10025}; metric.recordCount = 3; metric.missingBaselines = 1;
+        GoogleHealth::Summary summary{QDate(2026, 12, 25), {{13, metric}}};
+        QVERIFY(load(summary));
+        for (const auto &size : {QSize(411, 411), QSize(549, 549), QSize(432, 960)}) {
+            m_window->resize(size);
+            QTRY_COMPARE(m_health->property("width").toInt(), size.width());
+            for (const auto &appearance : {QStringLiteral("Dark"), QStringLiteral("Light")}) {
+                QVERIFY(m_health->setProperty("appearance", appearance));
+                QVERIFY(page("Vitals"));
+                auto container = item("detailCards"); QVERIFY(container);
+                auto card = findItem(container, QStringLiteral("metricCard13"));
+                QVERIFY(card);
+                auto label = card->findChild<QQuickItem *>("metricValue");
+                QVERIFY(label);
+                QTRY_VERIFY(label->isVisible() && label->height() > 0);
+                QCOMPARE(label->property("font").value<QFont>().pixelSize(), 14);
+                QVERIFY(label->property("text").toString().contains("-0.90"));
+                QVERIFY(label->property("text").toString().contains("0.45"));
+                QVERIFY(label->height() < 100);
+                QVERIFY(label->property("contentWidth").toDouble() <= label->width() + 1);
+                auto scroll = item("pageScroll"); QVERIFY(scroll);
+                QTest::qWait(30);
+                QVERIFY(scroll->setProperty("contentY", qMax(0.0, scroll->property("contentHeight").toDouble() - scroll->height())));
+                QTest::qWait(30);
+                QVERIFY(snapshot("temperature-multiple-" + appearance.toLower() + '-' + QString::number(size.width())));
+            }
+        }
+    }
+
     void syntheticProviderGraphScaleAndAttribution() {
         GoogleHealth::Summary summary{QDate(2026, 12, 25), {{0, {GoogleHealth::Status::Available, 20000}}}};
         summary.history.insert(0, {10000, 13000, 12000, 20000, 24000, 18000, 16000});
