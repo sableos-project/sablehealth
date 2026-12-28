@@ -2,6 +2,7 @@
 #include "GoogleHealth.h"
 #include "GoogleTransport.h"
 #include "GoogleSources.h"
+#include "GoogleHistory.h"
 #include <QRegularExpression>
 #include "Core.h"
 #include <QEventLoop>
@@ -332,6 +333,8 @@ void denySummary(Summary &summary) {
     summary.sourceCategories = 0;
     summary.sourceState = SourceState::Denied;
     summary.fetchedAt = {};
+    summary.range = {};
+    summary.stageTotals.clear();
 }
 
 Request request(int id, QDate date) {
@@ -439,6 +442,7 @@ static Summary readData(QDate date, const Fetch &fetch, Sources::Context *contex
                 QStringList stages;
                 QSet<QString> stageTypes;
                 bool validStages = true;
+                QMap<QString, qint64> totals;
                 for (const auto &entry : item.value("summary").toObject().value("stagesSummary").toArray()) {
                     const auto stage = entry.toObject();
                     const auto kind = stage.value("type").toString();
@@ -449,10 +453,13 @@ static Summary readData(QDate date, const Fetch &fetch, Sources::Context *contex
                         break;
                     }
                     stageTypes.insert(kind);
+                    totals.insert(kind, minutes.value);
                     stages.append(stageTotal(kind, minutes.value));
                 }
-                if (validStages && !stages.isEmpty())
+                if (validStages && !stages.isEmpty()) {
                     result.descriptions.insert(3, stages.join(QStringLiteral(" · ")));
+                    result.stageTotals = totals;
+                }
                 const auto interval = item.value("interval").toObject();
                 const auto start = sessionTime(interval, "start");
                 const auto end = sessionTime(interval, "end");
@@ -500,9 +507,9 @@ Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager 
 }
 
 Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager,
-                     const std::function<bool()> &cancelled, ReadLimits limits) {
+                     const std::function<bool()> &cancelled, ReadLimits limits, HistoryQuery query) {
     if (!validToken(token) || !date.isValid() || limits.requestMs < 1 || limits.requestMs > 8000
-        || limits.totalMs < 1 || limits.totalMs > 45000)
+        || limits.totalMs < 1 || limits.totalMs > 45000 || (query.enabled && !History::valid(query)))
         return {};
     Transport transport(manager, token, cancelled, limits);
     QList<Request> plans;
@@ -535,8 +542,20 @@ Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager 
         Sources::read(result, context, fetch);
         if (result.sourceState == SourceState::Denied) denySummary(result);
     }
+    denied = false;
+    for (const auto &metric : result.metrics) denied = denied || metric.status == Status::Denied;
+    if (query.enabled && !denied) {
+        transport.preload(History::plans(date, query));
+        result.range = History::read(date, query, fetch);
+        if (result.range.httpStatus == 401 || result.range.httpStatus == 403) denySummary(result);
+    }
     result.elapsedMs = transport.elapsedMs();
     result.requestCount = transport.requestCount();
     return result;
+}
+Summary fetchSession(QDate date, const QByteArray &token, const std::function<bool()> &cancelled, HistoryQuery query) {
+    QNetworkAccessManager manager;
+    manager.setProxy(QNetworkProxy::NoProxy);
+    return fetchSession(date, token, manager, cancelled, {}, query);
 }
 } // namespace GoogleHealth

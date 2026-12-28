@@ -1,0 +1,25 @@
+# SH-N2 — History, familiar interactions and provider metrics
+
+Version 0.4.0. Base is merged main d60323eaffa19e80151b01d1f1399563c26d2248 (PR #2, tree a5eb3173298c75b3cfeccc0d870dfcec7b488576). The accepted N1.1 source and owner observations are not transferred as N2 acceptance.
+
+## Scope
+- Trends → Explore history: 7/30/90 daily points for steps, daily-average heart rate, sleep duration, resting heart rate, HRV, active minutes, distance, total calories, exercise sessions, respiratory rate, SpO₂, temperature variation and cardio fitness. End date browses up to 365 days back; today remains a partial day. The existing twenty-widget catalog and five primary tabs stay intact.
+- Four-slot dashboard ordering, supported Text/Visual choices, Save/Cancel/Defaults, immediate theme persistence, Help and category availability. Only appearance, widget IDs and styles persist. Live step progress needs a verified goal; the example remains Demo-only.
+- Sleep visuals use validated disjoint stage totals with an explicit non-timeline label. Sleep remains wake-date based; multiple origins remain separate and are not added together. No record-source selection, proprietary score or inferred hardware identity.
+
+## Acquisition bounds
+The existing verified linked account and three read-only OAuth scopes remain required. No curl dependency, extra consent, service, Android runtime, direct wearable or bridge is introduced. History starts only when opened and uses the existing refresh worker/transport. Exact repeated plans are cached for that refresh. A selected window adds at most eight requests including continuation pages, at most 200 records and 512 KiB aggregate JSON, inside the existing three-in-flight, 8-second/request and shared 45-second refresh bounds. No per-day request loop or unbounded retry.
+
+Google limits heart-rate/active-minutes/total-calories rollups to 14 days per request; longer windows are split accordingly. Other supported range requests use up to 90 days; sleep/exercise pages use the documented 25 maximum. Each returned date is validated. Missing dates are gaps; real zero remains zero. Ambiguous daily rows hold their day; multiple temperature variations are shown as text with no invented graph value. Partial range errors do not discard good daily summaries. Same-window failures may retain visibly previous-sync points; changing date/query clears them. Denial or Disconnect clears all live results.
+
+Primary references: [dailyRollUp](https://developers.google.com/health/reference/rest/v4/users.dataTypes.dataPoints/dailyRollUp), [reconcile](https://developers.google.com/health/reference/rest/v4/users.dataTypes.dataPoints/reconcile), [filters](https://developers.google.com/health/filters). Legacy interaction reference remains pinned in DESIGN_CONTRACT.md. Sibling/OS repositories are unchanged.
+
+## Qualification and owner review
+Run tools/preflight.sh and the unchanged native/security/Sonar workflow. Added History tests cover chunk/page/record/byte budgets, dates, gaps, real zero, duplicate records, own temperature baselines, denial/cancellation/deadline behavior, private atomic preference validation and corrupt-file handling. Model/UI tests cover restart persistence, no health/Demo/date persistence, supported styles, keyboard/popup-first Back, draft ordering and 7/30/90 controls across three logical sizes and both themes. Host images use synthetic data only. Supplemental PySide QML checks are wiring evidence, not production C++ or phone qualification.
+
+Owner uses the same isolated immutable ARM64 SDK and temporary Titan preview. Check: saved theme/order/styles survive restart; Cancel preserves the saved layout; Defaults requires Save; History 7/30/90 and date movement update without stale-window mixing; point selection shows dates and missing records remain gaps; Sync now succeeds and returns a fixed useful status on failure; Demo/Disconnect clear live records/origins as before; physical Back closes the history dropdown first. No screenshots with private values are required for the public PR. Phone/API parity and new-head physical acceptance remain pending until observed.
+
+## Rollback and limitations
+Close the temporary preview to return to the installed app. The prior N1.1 source ignores the new UI preferences. To reset UI choices, use Settings → Defaults → Save and select System theme; the preferences file contains no health data. No installed native/OS package, signing configuration or client JSON is modified by this source.
+
+N2 implements familiar functional interactions, not pixel-identical Android artwork or final OS-shared controls. It does not qualify other phones, large-font/input profiles, long-run performance, background sync, encrypted offline records/backup (N3), source-aware analytics (N4) or 1.0 OS integration (N6). Bound-limited histories may report incomplete rather than load all upstream records. A provider upload platform is not proof of its recording hardware.

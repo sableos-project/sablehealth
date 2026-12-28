@@ -27,7 +27,7 @@ class ContractTest(unittest.TestCase):
             candidate = Path(folder)
             for relative in (
                 "manifest.json", "core/Cargo.toml", "core/Cargo.lock",
-                "core/src/lib.rs", "core/src/summary.rs", "core/src/provider.rs", "core/src/provenance.rs", "src/Core.h", "src/HealthModel.h",
+                "core/src/lib.rs", "core/src/summary.rs", "core/src/provider.rs", "core/src/provenance.rs", "core/src/history.rs", "src/Core.h", "src/HealthModel.h",
                 "qml/HealthApp.qml", "sonar-project.properties",
                 json.loads((ROOT / "manifest.json").read_text())["icon"],
             ):

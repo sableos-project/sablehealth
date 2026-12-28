@@ -3,6 +3,8 @@
 
 #include "GoogleHealth.h"
 #include "NativeAccount.h"
+#include "Preferences.h"
+#include "Core.h"
 #include <QFutureWatcher>
 #include <QElapsedTimer>
 #include <QTimer>
@@ -17,6 +19,18 @@ class HealthModel : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_SINGLETON
+    Q_PROPERTY(QString appearance READ appearance WRITE setAppearance NOTIFY preferencesChanged)
+    Q_PROPERTY(QVariantList dashboardStyles READ dashboardStyles NOTIFY preferencesChanged)
+    Q_PROPERTY(QString preferencesStatus READ preferencesStatus NOTIFY preferencesChanged)
+    Q_PROPERTY(QVariantList rangeMetrics READ rangeMetrics CONSTANT)
+    Q_PROPERTY(int rangeMetric READ rangeMetric WRITE setRangeMetric NOTIFY sessionChanged)
+    Q_PROPERTY(int rangeMetricIndex READ rangeMetricIndex NOTIFY sessionChanged)
+    Q_PROPERTY(int rangeDays READ rangeDays WRITE setRangeDays NOTIFY sessionChanged)
+    Q_PROPERTY(QString rangeTitle READ rangeTitle NOTIFY sessionChanged)
+    Q_PROPERTY(QString rangeUnit READ rangeUnit NOTIFY sessionChanged)
+    Q_PROPERTY(int rangePlot READ rangePlot NOTIFY sessionChanged)
+    Q_PROPERTY(QString rangeStatus READ rangeStatus NOTIFY sessionChanged)
+    Q_PROPERTY(QVariantList rangeRows READ rangeRows NOTIFY sessionChanged)
     Q_PROPERTY(bool sessionActive READ sessionActive NOTIFY sessionChanged)
     Q_PROPERTY(QString sessionStatus READ sessionStatus NOTIFY sessionChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY sessionChanged)
@@ -38,6 +52,25 @@ public:
     ~HealthModel() override;
     HealthModel(NativeAccount *account, Reader reader, QObject *parent = nullptr);
     static void seedSession(GoogleHealth::Summary summary);
+    QString appearance() const { return m_preferences.appearance; }
+    void setAppearance(const QString &appearance);
+    QVariantList dashboardStyles() const { return m_preferences.styles; }
+    QString preferencesStatus() const { return m_preferencesStatus; }
+    Q_INVOKABLE bool saveLayout(const QVariantList &selection, const QVariantList &styles);
+    Q_INVOKABLE QString widgetAvailability(int id) const;
+    Q_INVOKABLE bool visualSupported(int id) const { return sh_style_valid(id, 1); }
+    Q_INVOKABLE void openHistory();
+    QVariantList rangeMetrics() const;
+    int rangeMetric() const { return m_query.metric; }
+    int rangeMetricIndex() const;
+    int rangeDays() const { return m_query.days; }
+    void setRangeMetric(int id);
+    void setRangeDays(int days);
+    QString rangeTitle() const;
+    QString rangeUnit() const;
+    int rangePlot() const;
+    QString rangeStatus() const;
+    QVariantList rangeRows() const;
     bool sessionActive() const;
     QString sessionStatus() const;
     Q_INVOKABLE void clearSession();
@@ -67,12 +100,19 @@ public:
     Q_INVOKABLE void resetWidgets();
 
 signals:
+    void preferencesChanged();
     void demoChanged();
     void sessionChanged();
     void dashboardSlotsChanged();
     void recordDayChanged();
 
 private:
+    bool commitPreferences(const Preferences::State &state);
+    void changeRange(GoogleHealth::HistoryQuery query);
+    Preferences::State m_preferences;
+    QString m_preferencesFile = Preferences::path();
+    QString m_preferencesStatus;
+    GoogleHealth::HistoryQuery m_query;
     bool m_demo = false;
     bool m_reading = false;
     QVariantList m_widgets;

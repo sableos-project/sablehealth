@@ -7,10 +7,11 @@ import Sable.Health
 Item {
     id: root
     objectName: "healthApp"
-    property string appearance: "System"
+    property string appearance: HealthModel.appearance
     property string page: "Dashboard"
     readonly property string pageTitle: googleClient.visible ? qsTr("Connect Google Health") : page
     property var draftWidgets: [0, 1, 3, 5]
+    property var draftStyles: [1, 0, 1, 0]
     property string selectionMessage: ""
     readonly property bool dark: appearance === "Dark" ||
         (appearance === "System" && systemColors.window.r < 0.5)
@@ -30,8 +31,11 @@ Item {
         if (name === "Settings") {
             const saved = HealthModel.dashboardSlots
             draftWidgets = [saved[0], saved[1], saved[2], saved[3]]
+            const styles = HealthModel.dashboardStyles
+            draftStyles = [styles[0], styles[1], styles[2], styles[3]]
             selectionMessage = ""
         }
+        if (name === "History") HealthModel.openHistory()
         page = name
         scroll.contentY = 0
     }
@@ -40,7 +44,25 @@ Item {
         const next = draftWidgets.slice()
         next[slot] = id
         draftWidgets = next
+        const styles = draftStyles.slice()
+        styles[slot] = 0
+        draftStyles = styles
         selectionMessage = ""
+    }
+
+    function chooseStyle(slot, style) {
+        const next = draftStyles.slice(); next[slot] = style; draftStyles = next
+        selectionMessage = ""
+    }
+
+    function moveWidget(slot, direction) {
+        const other = slot + direction
+        if (other < 0 || other >= 4) return
+        const widgets = draftWidgets.slice(), styles = draftStyles.slice()
+        const id = widgets[slot], style = styles[slot]
+        widgets[slot] = widgets[other]; styles[slot] = styles[other]
+        widgets[other] = id; styles[other] = style
+        draftWidgets = widgets; draftStyles = styles; selectionMessage = ""
     }
 
     function openGoogleClient() {
@@ -53,13 +75,17 @@ Item {
             googleClient.visible = false
             return true
         }
+        if (historyView.closeDropdown()) return true
         for (let i = 0; i < widgetPickers.count; ++i) {
-            const picker = widgetPickers.itemAt(i)
+            const row = widgetPickers.itemAt(i)
+            const picker = row ? row.selector : null
             if (picker && picker.popup.visible) {
                 picker.popup.close()
                 return true
             }
         }
+        if (page === "History") { openPage("Trends"); return true }
+        if (page === "Help") { page = "Settings"; scroll.contentY = 0; return true }
         if (page === "Dashboard")
             return false
         openPage("Dashboard")
@@ -91,7 +117,7 @@ Item {
         }
         if (step === 1)
             HealthModel.demo = true
-        const pages = ["Dashboard", "Dashboard", "Sleep", "Move", "Vitals", "Trends", "Sources", "Settings"]
+        const pages = ["Dashboard", "Dashboard", "Sleep", "Move", "Vitals", "Trends", "Sources", "Settings", "History", "Help"]
         if (step < 1 || step >= pages.length)
             return false
         openPage(pages[step])
@@ -212,6 +238,7 @@ Item {
                             required property int index
                             required property var modelData
                             metricId: modelData
+                            showGraph: HealthModel.dashboardStyles[index] === 1
                             demo: HealthModel.demo
                             ink: root.inkColor
                             secondary: root.secondaryColor
@@ -222,6 +249,28 @@ Item {
                     }
                 }
 
+                ActionButton {
+                    objectName: "exploreHistoryButton"
+                    visible: root.page === "Trends"
+                    text: qsTr("Explore history")
+                    ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                    onClicked: root.openPage("History")
+                }
+                HistoryScreen {
+                    id: historyView
+                    visible: root.page === "History"
+                    width: pageBody.width
+                    ink: root.inkColor; secondary: root.secondaryColor
+                    surface: root.surfaceColor; accent: root.accentColor
+                }
+                Label {
+                    objectName: "helpText"
+                    visible: root.page === "Help"
+                    width: pageBody.width
+                    text: qsTr("Connect Google Health in Sources, then use Sync now. History is in Trends → Explore history.\n\nUse Tab or arrow navigation to move focus, and Enter/Space to activate a control. Back closes a dropdown first, then returns to the previous screen.\n\nTheme and dashboard choices are saved on this phone. Demo is synthetic. Your Google session and health records clear when the app closes; connect again next time.\n\nMissing readings stay missing. Google-reported platform names do not independently identify a wearable. Sable Health is a wellness viewer, not medical advice.")
+                    wrapMode: Text.Wrap
+                    color: root.inkColor
+                }
                 Flow {
                     id: details
                     objectName: "detailCards"
@@ -557,7 +606,7 @@ Item {
                                 accent: root.accentColor
                                 selected: root.appearance === modelData
                                 width: Math.floor((appearanceRow.width - 2 * appearanceRow.spacing) / 3)
-                                onClicked: root.appearance = modelData
+                                onClicked: HealthModel.appearance = modelData
                             }
                         }
                     }
@@ -602,16 +651,68 @@ Item {
                     Repeater {
                         id: widgetPickers
                         model: 4
-                        delegate: ComboBox {
-                            id: picker
+                        delegate: Column {
+                            id: slot
                             required property int index
-                            objectName: "dashboardPicker" + index
+                            property alias selector: picker
                             width: settings.width
-                            height: Math.max(48, implicitHeight)
-                            model: HealthModel.catalog
-                            currentIndex: root.draftWidgets[index]
-                            Accessible.name: qsTr("Dashboard slot %1").arg(index + 1)
-                            onActivated: function(choice) { root.selectWidget(index, choice) }
+                            spacing: 5
+                            Row {
+                                id: choice
+                                width: slot.width
+                                spacing: 4
+                                ComboBox {
+                                    id: picker
+                                    objectName: "dashboardPicker" + slot.index
+                                    width: Math.max(48, choice.width - 104)
+                                    height: Math.max(48, implicitHeight)
+                                    model: HealthModel.catalog
+                                    currentIndex: root.draftWidgets[slot.index]
+                                    Accessible.name: qsTr("Dashboard slot %1").arg(slot.index + 1)
+                                    onActivated: function(id) { root.selectWidget(slot.index, id) }
+                                }
+                                ActionButton {
+                                    objectName: "moveWidgetUp" + slot.index
+                                    text: "↑"; width: 48
+                                    enabled: slot.index > 0
+                                    Accessible.name: qsTr("Move slot %1 up").arg(slot.index + 1)
+                                    ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                                    onClicked: root.moveWidget(slot.index, -1)
+                                }
+                                ActionButton {
+                                    objectName: "moveWidgetDown" + slot.index
+                                    text: "↓"; width: 48
+                                    enabled: slot.index < 3
+                                    Accessible.name: qsTr("Move slot %1 down").arg(slot.index + 1)
+                                    ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                                    onClicked: root.moveWidget(slot.index, 1)
+                                }
+                            }
+                            Label {
+                                width: slot.width
+                                text: HealthModel.catalog[root.draftWidgets[slot.index]] + " · " + HealthModel.widgetAvailability(root.draftWidgets[slot.index])
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                color: root.secondaryColor
+                            }
+                            Row {
+                                visible: HealthModel.visualSupported(root.draftWidgets[slot.index])
+                                spacing: 5
+                                ActionButton {
+                                    objectName: "widgetText" + slot.index
+                                    text: qsTr("Text")
+                                    selected: root.draftStyles[slot.index] === 0
+                                    ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                                    onClicked: root.chooseStyle(slot.index, 0)
+                                }
+                                ActionButton {
+                                    objectName: "widgetVisual" + slot.index
+                                    text: qsTr("Visual")
+                                    selected: root.draftStyles[slot.index] === 1
+                                    ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                                    onClicked: root.chooseStyle(slot.index, 1)
+                                }
+                            }
                         }
                     }
                     Label {
@@ -633,6 +734,7 @@ Item {
                             width: Math.floor((saveRow.width - 2 * saveRow.spacing) / 3)
                             onClicked: {
                                 root.draftWidgets = [0, 1, 3, 5]
+                                root.draftStyles = [1, 0, 1, 0]
                                 root.selectionMessage = ""
                             }
                         }
@@ -653,18 +755,24 @@ Item {
                             selected: true
                             width: Math.floor((saveRow.width - 2 * saveRow.spacing) / 3)
                             onClicked: {
-                                if (HealthModel.saveWidgets(root.draftWidgets))
+                                if (HealthModel.saveLayout(root.draftWidgets, root.draftStyles))
                                     root.openPage("Dashboard")
                                 else
-                                    root.selectionMessage = qsTr("Choose four different widgets.")
+                                    root.selectionMessage = HealthModel.preferencesStatus
                             }
                         }
                     }
                     Label {
                         width: settings.width
-                        text: qsTr("US units · Preview preferences reset when the app closes. No health records, account tokens or preferences are saved.")
+                        text: HealthModel.preferencesStatus.length ? HealthModel.preferencesStatus : qsTr("US units · Theme and dashboard choices are saved on this phone. Your Google session and health records clear when the app closes. Steps progress needs a verified goal; the progress example is Demo only.")
                         color: root.secondaryColor
                         wrapMode: Text.WordWrap
+                    }
+                    ActionButton {
+                        objectName: "helpButton"
+                        text: qsTr("Help")
+                        ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                        onClicked: root.openPage("Help")
                     }
                 }
             }

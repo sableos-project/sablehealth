@@ -74,10 +74,11 @@ Rectangle {
             height: 20
             spacing: 2
             Repeater {
+                id: segments
                 model: HealthModel.sleepSegments(card.demo)
                 delegate: Rectangle {
                     required property var modelData
-                    width: Math.max(0, (sleepStrip.width - 5 * sleepStrip.spacing) * modelData.duration / 462)
+                    width: Math.max(0, (sleepStrip.width - Math.max(0, segments.count - 1) * sleepStrip.spacing) * modelData.duration / modelData.total)
                     height: 18
                     radius: 2
                     color: modelData.stage === 2 ? card.accent :
@@ -87,7 +88,7 @@ Rectangle {
         }
         Label {
             visible: card.showGraph && card.metric.graph === 2
-            text: qsTr("Light 4h 42m · Deep 1h 24m · REM 1h 36m")
+            text: card.demo ? qsTr("Light 4h 42m · Deep 1h 24m · REM 1h 36m · Demo") : qsTr("Reported stage totals · not a timeline")
             color: card.secondary
             wrapMode: Text.WordWrap
             width: column.width

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "GoogleHealth.h"
 #include "GoogleSources.h"
+#include "GoogleHistory.h"
 #include "Core.h"
 #include <QUrlQuery>
 #include <QJsonArray>
@@ -147,6 +148,60 @@ protected:
 class GoogleHealthTest : public QObject {
     Q_OBJECT
 private slots:
+    void historySharesTransportCacheAndBoundedConcurrency() {
+        FakeManager cached;
+        cached.handler = [](const QNetworkRequest &request, const QByteArray &body) {
+            return body.isEmpty() ? sleepRows({}) : rollup({});
+        };
+        const auto seven = fetchSession(Day, "synthetic.token", cached, {}, {}, {0, 7, true});
+        QCOMPARE(cached.calls, 23); QCOMPARE(seven.range.points.size(), 7);
+        QVERIFY(seven.range.issue == Issue::None); QVERIFY(cached.peak <= 3);
+        FakeManager longRange;
+        longRange.handler = cached.handler;
+        const auto ninety = fetchSession(Day, "synthetic.token", longRange, {}, {}, {1, 90, true});
+        QCOMPARE(longRange.calls, 30); QCOMPARE(ninety.range.points.size(), 90);
+        QVERIFY(ninety.range.issue == Issue::None); QVERIFY(longRange.peak <= 3);
+        FakeManager invalid;
+        fetchSession(Day, "synthetic.token", invalid, {}, {}, {3, 90, true});
+        QCOMPARE(invalid.calls, 0);
+    }
+
+    void historyFailurePreservesGoodDailyDataAndDenialClearsAll() {
+        for (const int status : {500, 401, 403}) {
+            FakeManager manager;
+            manager.handler = [status](const QNetworkRequest &, const QByteArray &body) {
+                if (body.isEmpty()) return sleepRows({});
+                const auto obj = QJsonDocument::fromJson(body).object();
+                const auto start = obj.value("range").toObject().value("start").toObject().value("date").toObject();
+                const auto end = obj.value("range").toObject().value("end").toObject().value("date").toObject();
+                if (start != civil(Day).value("date").toObject() && end != civil(Day.addDays(1)).value("date").toObject())
+                    return Response{status, "{}"};
+                return rollup({bucket("steps", "count", "1234")});
+            };
+            const auto summary = fetchSession(Day, "synthetic.token", manager, {}, {}, {1, 90, true});
+            if (status == 500) {
+                QVERIFY(summary.metrics.value(0).status == Status::Available);
+                QVERIFY(summary.range.issue == Issue::Http); QVERIFY(summary.range.points.isEmpty());
+            } else {
+                QVERIFY(summary.metrics.value(0).status == Status::Denied);
+                QVERIFY(summary.range.points.isEmpty() && summary.history.isEmpty());
+                QVERIFY(summary.origins.isEmpty() && summary.stageTotals.isEmpty());
+            }
+        }
+    }
+
+    void historyUsesSameCancellationAndTotalDeadline() {
+        FakeManager manager;
+        manager.delay = 10;
+        manager.handler = [](const QNetworkRequest &, const QByteArray &body) { return body.isEmpty() ? sleepRows({}) : rollup({}); };
+        const auto summary = fetchSession(Day, "synthetic.token", manager, {}, {100, 30}, {1, 90, true});
+        QVERIFY(summary.elapsedMs < 500);
+        QVERIFY(summary.range.issue == Issue::TimeLimit || summary.range.issue == Issue::Timeout);
+        FakeManager cancelled;
+        const auto stopped = fetchSession(Day, "synthetic.token", cancelled, [] { return true; }, {}, {1, 90, true});
+        QCOMPARE(cancelled.calls, 0); QVERIFY(stopped.range.issue == Issue::Cancelled);
+    }
+
     void requestsAreReadOnly() {
         for (int id : {0, 1, 7}) {
             const auto plan = request(id, Day);

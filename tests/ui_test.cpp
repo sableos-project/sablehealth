@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "HealthModel.h"
 #include <QDir>
+#include <QFile>
+#include <QStandardPaths>
 #include <QFont>
 #include <QGuiApplication>
 #include <QImage>
@@ -79,6 +81,7 @@ class UiTest final : public QObject {
 
 private slots:
     void init() {
+        QFile::remove(Preferences::path());
         QVERIFY(load());
         QTRY_VERIFY(m_window->isActive());
         QTRY_COMPARE(m_health->property("width").toDouble(), 549.0);
@@ -89,6 +92,61 @@ private slots:
         m_window = nullptr;
         m_health = nullptr;
         m_model = nullptr;
+    }
+
+    void historyPopupBackAndSavedLayout() {
+        m_model->setDemo(true);
+        QVERIFY(page("History"));
+        QTRY_COMPARE(m_model->rangeRows().size(), 7);
+        auto picker = item("historyMetricPicker"); QVERIFY(picker);
+        picker->forceActiveFocus(Qt::TabFocusReason); QTest::keyClick(m_window, Qt::Key_Space);
+        auto popup = picker->property("popup").value<QObject *>(); QVERIFY(popup);
+        QTRY_VERIFY(popup->property("visible").toBool());
+        QTest::keyClick(m_window, Qt::Key_Back);
+        QTRY_VERIFY(!popup->property("visible").toBool());
+        QCOMPARE(m_health->property("page").toString(), QStringLiteral("History"));
+        QTest::keyClick(m_window, Qt::Key_Back);
+        QTRY_COMPARE(m_health->property("page").toString(), QStringLiteral("Trends"));
+        QVERIFY(page("Settings"));
+        QVERIFY(QMetaObject::invokeMethod(m_health, "moveWidget", Q_ARG(QVariant, 0), Q_ARG(QVariant, 1)));
+        QVERIFY(QMetaObject::invokeMethod(m_health, "chooseStyle", Q_ARG(QVariant, 1), Q_ARG(QVariant, 0)));
+        QVERIFY(page("Help")); QTest::keyClick(m_window, Qt::Key_Back);
+        QTRY_COMPARE(m_health->property("page").toString(), QStringLiteral("Settings"));
+        auto save = item("saveButton"); QVERIFY(save); save->forceActiveFocus(); QTest::keyClick(m_window, Qt::Key_Return);
+        QTRY_COMPARE(m_health->property("page").toString(), QStringLiteral("Dashboard"));
+        QCOMPARE(m_model->dashboardSlots(), QVariantList({1, 0, 3, 5}));
+        QCOMPARE(m_model->dashboardStyles(), QVariantList({0, 0, 1, 0}));
+        m_model->setAppearance("Dark");
+        QVERIFY(load());
+        QCOMPARE(m_model->appearance(), QStringLiteral("Dark"));
+        QCOMPARE(m_model->dashboardSlots(), QVariantList({1, 0, 3, 5}));
+        QVERIFY(!m_model->demo());
+        QVERIFY(page("Settings"));
+        QVERIFY(QMetaObject::invokeMethod(m_health, "moveWidget", Q_ARG(QVariant, 0), Q_ARG(QVariant, 1)));
+        QVERIFY(page("Dashboard"));
+        QCOMPARE(m_model->dashboardSlots(), QVariantList({1, 0, 3, 5}));
+    }
+
+    void historyWindowsAtSupportedSizesAndThemes() {
+        m_model->setDemo(true);
+        QVERIFY(page("History"));
+        for (const auto &size : {QSize(411, 411), QSize(549, 549), QSize(432, 960)}) {
+            m_window->resize(size);
+            for (const auto &theme : {QStringLiteral("Light"), QStringLiteral("Dark")}) {
+                m_model->setAppearance(theme);
+                for (const int days : {7, 30, 90}) {
+                    auto period = item(qPrintable(QStringLiteral("historyDays%1").arg(days))); QVERIFY(period);
+                    period->forceActiveFocus(); QTest::keyClick(m_window, Qt::Key_Return);
+                    QTRY_COMPARE(m_model->rangeRows().size(), days);
+                    QVERIFY(period->width() >= 48 && period->height() >= 48);
+                }
+                QVERIFY(snapshot(QStringLiteral("history-90-%1x%2-%3").arg(size.width()).arg(size.height()).arg(theme)));
+                QVERIFY(page("Settings"));
+                auto up = item("moveWidgetUp1"); QVERIFY(up); QVERIFY(up->width() >= 48 && up->height() >= 48);
+                QVERIFY(snapshot(QStringLiteral("layout-%1x%2-%3").arg(size.width()).arg(size.height()).arg(theme)));
+                QVERIFY(page("History"));
+            }
+        }
     }
 
     void nativeBack_data() {
@@ -432,6 +490,9 @@ private slots:
 };
 
 int main(int argc, char **argv) {
+    QTemporaryDir config;
+    if (!config.isValid()) return 2;
+    qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
     QGuiApplication app(argc, argv);
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     qmlRegisterSingletonType<HealthModel>("Sable.Health", 1, 0, "HealthModel",

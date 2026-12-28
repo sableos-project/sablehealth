@@ -2,6 +2,7 @@
 //! Native presentation and bounded measurement normalization.
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+pub mod history;
 pub mod provenance;
 pub mod provider;
 pub mod summary;
