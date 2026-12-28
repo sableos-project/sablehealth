@@ -5,6 +5,7 @@
 #include <QDesktopServices>
 #include <QFile>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QNetworkProxy>
 #include <QNetworkReply>
@@ -23,6 +24,41 @@ QByteArray randomText() {
     for (int i = 0; i < bytes.size(); ++i)
         bytes[i] = char(QRandomGenerator::system()->generate() & 0xff);
     return bytes.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+}
+
+QString safeReason(const QByteArray &body) {
+    static const QSet<QString> allowed{
+        "ACCOUNT_NOT_LINKED", "MISSING_OAUTH_SCOPE", "DISALLOWED_OAUTH_SCOPES",
+        "API_PRIVATE_PREVIEW_ACCESS_DENIED", "DATA_ACCESS_DENIED", "RESOURCE_PERMISSION_DENIED",
+        "ACCESS_TOKEN_SCOPE_INSUFFICIENT", "SERVICE_DISABLED", "RATE_LIMIT_EXCEEDED",
+        "CONSUMER_INVALID", "BILLING_DISABLED", "UNAUTHENTICATED", "PERMISSION_DENIED",
+        "FAILED_PRECONDITION", "RESOURCE_EXHAUSTED", "UNAVAILABLE", "INTERNAL",
+        "DEADLINE_EXCEEDED", "INVALID_ARGUMENT", "NOT_FOUND", "invalid_grant", "invalid_client",
+        "access_denied", "invalid_request", "temporarily_unavailable", "server_error", "invalid_scope"};
+    const auto error = QJsonDocument::fromJson(body).object().value("error");
+    for (const auto &entry : error.toObject().value("details").toArray()) {
+        const auto reason = entry.toObject().value("reason").toString();
+        if (allowed.contains(reason))
+            return reason;
+    }
+    const auto reason = error.isString() ? error.toString() : error.toObject().value("status").toString();
+    return allowed.contains(reason) ? reason : QString{};
+}
+
+QString responseFailure(QNetworkReply *reply, const QByteArray &body) {
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (status && status != 200) {
+        const auto reason = safeReason(body);
+        return QStringLiteral("HTTP %1").arg(status) + (reason.isEmpty() ? QString{} : QStringLiteral(" · ") + reason);
+    }
+    switch (reply->error()) {
+    case QNetworkReply::NoError: return status == 200 ? QString{} : QStringLiteral("Missing HTTP status");
+    case QNetworkReply::SslHandshakeFailedError: return QStringLiteral("TLS certificate/handshake failed");
+    case QNetworkReply::HostNotFoundError: return QStringLiteral("Google host could not be resolved");
+    case QNetworkReply::TimeoutError: return QStringLiteral("Google request timed out");
+    case QNetworkReply::TemporaryNetworkFailureError: return QStringLiteral("Temporary network failure");
+    default: return QStringLiteral("Network error %1").arg(int(reply->error()));
+    }
 }
 }
 
@@ -75,6 +111,7 @@ void NativeAccount::disconnectAccount() {
     m_server.close();
     m_deadline.stop();
     m_expiry.stop();
+    m_identityAttempts = 0;
     for (auto *buffer : {&m_client, &m_secret, &m_state, &m_verifier, &m_token, &m_candidate}) {
         buffer->fill('\0');
         buffer->clear();
@@ -179,6 +216,7 @@ void NativeAccount::receiveCallback() {
 }
 
 void NativeAccount::exchange(const QByteArray &code) {
+    emit stateChanged(QStringLiteral("Google approval received · Completing sign-in"));
     QUrlQuery fields;
     for (const auto &field : QList<QPair<QString, QString>>{
              {"client_id", QString::fromLatin1(m_client)}, {"client_secret", QString::fromLatin1(m_secret)},
@@ -192,12 +230,15 @@ void NativeAccount::exchange(const QByteArray &code) {
     const auto encoded = fields.query(QUrl::FullyEncoded).replace(QChar(0x2b), QStringLiteral("%2B"));
     auto *reply = m_network->post(request, encoded.toUtf8());
     readReply(reply, [this](QNetworkReply *response, const QByteArray &body) {
+        const auto failure = responseFailure(response, body);
+        if (!failure.isEmpty()) {
+            fail(QStringLiteral("Authorization failed · ") + failure);
+            return;
+        }
         const auto token = acceptedToken(body);
         const auto expiry = QJsonDocument::fromJson(body).object().value("expires_in").toInt();
-        if (response->error() != QNetworkReply::NoError
-            || response->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200
-            || token.isEmpty() || expiry < 1 || expiry > 86400) {
-            fail(QStringLiteral("Authorization failed · Check Google account permissions"));
+        if (token.isEmpty() || expiry < 1 || expiry > 86400) {
+            fail(QStringLiteral("Authorization failed · Required permissions or token response invalid"));
             return;
         }
         m_candidate = token;
@@ -235,6 +276,8 @@ void NativeAccount::readReply(QNetworkReply *reply,
 }
 
 void NativeAccount::checkIdentity() {
+    ++m_identityAttempts;
+    emit stateChanged(QStringLiteral("Checking Google Health account connection"));
     QNetworkRequest request(QUrl(QStringLiteral("https://health.googleapis.com/v4/users/me/identity")));
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setTransferTimeout(15000);
@@ -243,18 +286,53 @@ void NativeAccount::checkIdentity() {
     auto *reply = m_network->get(request);
     readReply(reply, [this](QNetworkReply *response, const QByteArray &body) {
         const auto status = response->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (status == 400 && body.contains("ACCOUNT_NOT_LINKED")) {
+        if (status == 400 && safeReason(body) == "ACCOUNT_NOT_LINKED") {
             fail(QStringLiteral("Link this personal account in the Google Health app, then Connect again"));
             return;
         }
-        const auto id = QJsonDocument::fromJson(body).object().value("healthUserId").toString();
+        if (retryIdentity(response))
+            return;
+        const auto failure = responseFailure(response, body);
+        if (!failure.isEmpty()) {
+            fail(QStringLiteral("Google Health account could not be verified · ") + failure);
+            return;
+        }
+        const auto document = QJsonDocument::fromJson(body);
+        if (!document.isObject()) {
+            fail(QStringLiteral("Google Health account could not be verified · Invalid JSON response"));
+            return;
+        }
+        const auto id = document.object().value("healthUserId").toString();
         static const QRegularExpression identifier(QStringLiteral("^[A-Za-z0-9-]{1,63}$"));
-        if (response->error() != QNetworkReply::NoError || status != 200 || !identifier.match(id).hasMatch()) {
-            fail(QStringLiteral("Google Health account could not be verified · Check API access and permissions"));
+        if (status != 200 || !identifier.match(id).hasMatch()) {
+            fail(QStringLiteral("Google Health account could not be verified · Invalid identity response"));
+            return;
+        }
+        if (m_deadline.remainingTime() <= 0 || m_expiry.remainingTime() <= 0) {
+            fail(QStringLiteral("Authorization expired · Connect again"));
             return;
         }
         m_token = std::move(m_candidate);
         m_deadline.stop();
         emit authorized();
     });
+}
+
+bool NativeAccount::retryIdentity(QNetworkReply *response) {
+    const int status = response->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const bool transient = QList<int>{500, 502, 503, 504}.contains(status)
+        || (!status && QList<QNetworkReply::NetworkError>{QNetworkReply::TimeoutError,
+             QNetworkReply::TemporaryNetworkFailureError, QNetworkReply::RemoteHostClosedError,
+             QNetworkReply::NetworkSessionFailedError}.contains(response->error()));
+    if (!transient || response->error() == QNetworkReply::SslHandshakeFailedError
+        || response->hasRawHeader("Retry-After") || m_identityAttempts >= 2
+        || m_deadline.remainingTime() <= 500 || m_expiry.remainingTime() <= 500)
+        return false;
+    const auto generation = m_generation;
+    emit stateChanged(QStringLiteral("Google Health temporarily unavailable · Retrying verification once"));
+    QTimer::singleShot(500, this, [this, generation] {
+        if (generation == m_generation && pending() && m_deadline.remainingTime() > 0 && m_expiry.remainingTime() > 0)
+            checkIdentity();
+    });
+    return true;
 }

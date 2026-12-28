@@ -17,3 +17,5 @@ SH-N1 reader follow-up: one native Sync now flow; Today/Yesterday date selection
 SH-N1 phone follow-up: compact live stage totals and specific temperature validation captions. Wake-date acquisition, daily vitals and both history graphs are owner-observed; temperature cause, exact source attribution and new-head acceptance remain open.
 
 SH-N1 temperature resolution now handles multiple records transparently in the existing card instead of adding source configuration. New-head hosted and phone qualification remain separate; exact Apple/Fitbit attribution remains open.
+
+SH-N1 verification follow-up adds precise private-safe connection diagnostics and one bounded retry for temporary identity GET failures. Identity verification and read-only consent remain required. Live Google verification failure is not yet reproduced by the author; exact provider/device cause awaits the detailed caption.

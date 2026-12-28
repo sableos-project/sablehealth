@@ -162,6 +162,27 @@ private slots:
         QCOMPARE(reads, 0);
     }
 
+    void noHealthReadsDuringIdentityRetry() {
+        Manager manager; manager.identityStatuses = {503, 200};
+        QUrl auth;
+        NativeAccount account(&manager, [&](const QUrl &value) { auth = value; return true; });
+        std::atomic_int reads{0};
+        HealthModel model(&account, [&](QDate date, const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
+            ++reads;
+            return GoogleHealth::Summary{date, {{0, {GoogleHealth::Status::Available, 1234}}}};
+        });
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
+        model.connectGoogle(QUrl::fromLocalFile(client.fileName())); callback(auth, "code=synthetic");
+        QTRY_VERIFY(model.sessionStatus().contains("Retrying verification once"));
+        QCOMPARE(reads.load(), 0);
+        QVERIFY(!model.connected() && !model.sessionActive() && model.busy());
+        QTRY_VERIFY(model.connected() && !model.busy());
+        QCOMPARE(reads.load(), 1); QCOMPARE(manager.calls, 1); QCOMPARE(manager.identityCalls, 2);
+        QCOMPARE(model.metric(0, false).value("value").toString(), QStringLiteral("1234"));
+        model.clearSession(); QVERIFY(!model.connected() && !model.sessionActive());
+    }
+
     void temperatureMissingBaselineCaption() {
         GoogleHealth::Summary summary{QDate(2026, 12, 25), {{13,
             {GoogleHealth::Status::Missing, -1, false, GoogleHealth::Issue::BaselineUnavailable}}}};

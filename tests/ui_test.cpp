@@ -333,6 +333,29 @@ private slots:
         }
     }
 
+    void identityFailureRemainsReadableAndConnectAvailable() {
+        auto account = m_model->findChild<NativeAccount *>();
+        QVERIFY(account);
+        const auto message = QStringLiteral("Google Health account could not be verified · HTTP 403 · SERVICE_DISABLED");
+        account->stateChanged(message);
+        for (const auto &size : {QSize(411, 411), QSize(549, 549), QSize(432, 960)}) {
+            m_window->resize(size);
+            QTRY_COMPARE(m_health->property("width").toInt(), size.width());
+            for (const auto &appearance : {QStringLiteral("Dark"), QStringLiteral("Light")}) {
+                QVERIFY(m_health->setProperty("appearance", appearance));
+                QVERIFY(page("Sources"));
+                auto status = item("connectionStatus"); QVERIFY(status);
+                QTRY_COMPARE(status->property("text").toString(), message);
+                QVERIFY(status->height() > 0);
+                QVERIFY(status->property("contentWidth").toDouble() <= status->width() + 1);
+                auto button = item("connectGoogleButton"); QVERIFY(button);
+                QVERIFY(button->isVisible() && button->isEnabled());
+                QVERIFY(!m_model->connected() && !m_model->sessionActive());
+                QVERIFY(snapshot("identity-error-" + appearance.toLower() + '-' + QString::number(size.width())));
+            }
+        }
+    }
+
     void syntheticProviderGraphScaleAndAttribution() {
         GoogleHealth::Summary summary{QDate(2026, 12, 25), {{0, {GoogleHealth::Status::Available, 20000}}}};
         summary.history.insert(0, {10000, 13000, 12000, 20000, 24000, 18000, 16000});

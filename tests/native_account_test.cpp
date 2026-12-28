@@ -136,11 +136,120 @@ private slots:
         account.authorize(QUrl::fromLocalFile(client.fileName()));
         callback(url, "code=synthetic");
         QTRY_VERIFY(!account.pending());
-        QCOMPARE(manager.identityCalls, 1);
+        QCOMPARE(manager.identityCalls, status == 500 ? 2 : 1);
         QVERIFY(!account.connected());
         QVERIFY(account.token().isEmpty());
         QCOMPARE(authorized.count(), 0);
         QVERIFY(state.last().first().toString().contains(message));
+    }
+
+    void identityDiagnostics_data() {
+        QTest::addColumn<int>("status");
+        QTest::addColumn<int>("networkError");
+        QTest::addColumn<QByteArray>("body");
+        QTest::addColumn<QString>("message");
+        QTest::newRow("service-disabled") << 403 << 0
+            << QByteArray("{\"error\":{\"message\":\"synthetic-private-owner\",\"details\":[{\"reason\":\"SERVICE_DISABLED\",\"metadata\":{\"account\":\"synthetic-private-owner\"}}]}}")
+            << QString("HTTP 403 · SERVICE_DISABLED");
+        QTest::newRow("unknown-reason-redacted") << 403 << 0
+            << QByteArray("{\"error\":{\"message\":\"synthetic-private-owner\",\"details\":[{\"reason\":\"synthetic-private-owner\"}],\"status\":\"PERMISSION_DENIED\"}}")
+            << QString("HTTP 403 · PERMISSION_DENIED");
+        QTest::newRow("unknown-status-redacted") << 403 << 0
+            << QByteArray("{\"error\":{\"status\":\"synthetic-private-owner\"}}") << QString("HTTP 403");
+        QTest::newRow("rate-limited") << 429 << 0
+            << QByteArray("{\"error\":{\"status\":\"RESOURCE_EXHAUSTED\"}}") << QString("HTTP 429 · RESOURCE_EXHAUSTED");
+        QTest::newRow("tls") << 0 << int(QNetworkReply::SslHandshakeFailedError) << QByteArray("{}") << QString("TLS certificate/handshake failed");
+        QTest::newRow("dns") << 0 << int(QNetworkReply::HostNotFoundError) << QByteArray("{}") << QString("could not be resolved");
+        QTest::newRow("timeout") << 0 << int(QNetworkReply::TimeoutError) << QByteArray("{}") << QString("request timed out");
+        QTest::newRow("temporary-network") << 0 << int(QNetworkReply::TemporaryNetworkFailureError) << QByteArray("{}") << QString("Temporary network failure");
+        QTest::newRow("refused") << 0 << int(QNetworkReply::ConnectionRefusedError) << QByteArray("{}") << QString("Network error 1");
+        QTest::newRow("missing-status") << 0 << 0 << QByteArray("{}") << QString("Missing HTTP status");
+        QTest::newRow("invalid-json") << 200 << 0 << QByteArray("not-json") << QString("Invalid JSON response");
+        QTest::newRow("invalid-identity") << 200 << 0 << QByteArray("{}") << QString("Invalid identity response");
+    }
+
+    void identityDiagnostics() {
+        QFETCH(int, status); QFETCH(int, networkError); QFETCH(QByteArray, body); QFETCH(QString, message);
+        Manager manager; manager.identityStatus = status; manager.identity = body;
+        manager.identityError = QNetworkReply::NetworkError(networkError);
+        QUrl url;
+        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
+        QSignalSpy state(&account, &NativeAccount::stateChanged);
+        QSignalSpy authorized(&account, &NativeAccount::authorized);
+        account.authorize(QUrl::fromLocalFile(client.fileName())); callback(url, "code=synthetic");
+        QTRY_VERIFY(!account.pending());
+        QVERIFY(state.last().first().toString().contains(message));
+        QVERIFY(!state.last().first().toString().contains("synthetic-private"));
+        QVERIFY(!account.connected() && account.token().isEmpty());
+        QCOMPARE(authorized.count(), 0);
+        QCOMPARE(manager.identityCalls, networkError == QNetworkReply::TimeoutError || networkError == QNetworkReply::TemporaryNetworkFailureError ? 2 : 1);
+    }
+
+    void transientIdentityRetriesOnceWithoutNewConsent() {
+        Manager manager; manager.identityStatuses = {503, 200};
+        QUrl url;
+        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
+        QSignalSpy state(&account, &NativeAccount::stateChanged);
+        QSignalSpy authorized(&account, &NativeAccount::authorized);
+        account.authorize(QUrl::fromLocalFile(client.fileName())); callback(url, "code=synthetic");
+        QTRY_COMPARE(manager.identityCalls, 1);
+        QVERIFY(!account.connected() && account.token().isEmpty());
+        QTRY_VERIFY(state.last().first().toString().contains("Retrying verification once"));
+        QVERIFY(account.pending());
+        QTRY_VERIFY(account.connected());
+        QCOMPARE(manager.identityCalls, 2); QCOMPARE(manager.calls, 1); QCOMPARE(authorized.count(), 1);
+        QVERIFY(!account.pending());
+    }
+
+    void disconnectCancelsQueuedVerificationRetry() {
+        Manager manager; manager.identityStatus = 503;
+        QUrl url;
+        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
+        QSignalSpy state(&account, &NativeAccount::stateChanged);
+        account.authorize(QUrl::fromLocalFile(client.fileName())); callback(url, "code=synthetic");
+        QTRY_VERIFY(state.last().first().toString().contains("Retrying verification once"));
+        account.disconnectAccount(); QTest::qWait(550);
+        QCOMPARE(manager.identityCalls, 1);
+        QVERIFY(!account.pending() && !account.connected() && account.token().isEmpty());
+    }
+
+    void retryAfterPreventsImmediateRetry() {
+        Manager manager; manager.identityStatus = 503; manager.identityRetryAfter = "30";
+        QUrl url;
+        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
+        account.authorize(QUrl::fromLocalFile(client.fileName())); callback(url, "code=synthetic");
+        QTRY_VERIFY(!account.pending());
+        QCOMPARE(manager.identityCalls, 1);
+        QVERIFY(!account.connected() && account.token().isEmpty());
+    }
+
+    void tokenEndpointFailureIsSeparateAndNeverRetried() {
+        Manager manager; manager.tokenStatus = 400; manager.body = "{\"error\":\"invalid_grant\",\"error_description\":\"synthetic-private-owner\"}";
+        QUrl url;
+        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
+        QSignalSpy state(&account, &NativeAccount::stateChanged);
+        account.authorize(QUrl::fromLocalFile(client.fileName())); callback(url, "code=synthetic");
+        QTRY_VERIFY(!account.pending());
+        QVERIFY(state.last().first().toString().contains("Authorization failed · HTTP 400 · invalid_grant"));
+        QVERIFY(!state.last().first().toString().contains("synthetic-private"));
+        QCOMPARE(manager.calls, 1); QCOMPARE(manager.identityCalls, 0);
+        QVERIFY(!account.connected() && account.token().isEmpty());
+        manager.tokenStatus = 0; manager.body = tokenBody();
+        account.authorize(QUrl::fromLocalFile(client.fileName())); callback(url, "code=synthetic");
+        QTRY_VERIFY(!account.pending());
+        QVERIFY(state.last().first().toString().contains("Missing HTTP status"));
+        QCOMPARE(manager.calls, 2); QCOMPARE(manager.identityCalls, 0);
+        QVERIFY(!account.connected() && account.token().isEmpty());
     }
 
     void disconnectOrExpiryDiscardsPendingIdentity_data() {

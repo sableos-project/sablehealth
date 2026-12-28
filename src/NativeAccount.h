@@ -36,9 +36,11 @@ private:
     QByteArray m_client, m_secret, m_state, m_verifier, m_token, m_candidate;
     QString m_redirect;
     quint64 m_generation = 0;
+    int m_identityAttempts = 0;
     void receiveCallback();
     void exchange(const QByteArray &code);
     void checkIdentity();
+    bool retryIdentity(QNetworkReply *response);
     void readReply(QNetworkReply *reply, std::function<void(QNetworkReply *, const QByteArray &)> complete);
     void fail(const QString &message);
 };

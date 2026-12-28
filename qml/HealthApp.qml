@@ -161,11 +161,13 @@ Item {
 
         Label {
             id: status
+            objectName: "connectionStatus"
             anchors.top: header.bottom
             anchors.topMargin: 7
             width: frame.width
             text: HealthModel.demo ? qsTr("Demo · synthetic data only") : HealthModel.sessionStatus
             color: root.secondaryColor
+            font.bold: root.page === "Sources"
             wrapMode: Text.WordWrap
             Accessible.description: text
         }
