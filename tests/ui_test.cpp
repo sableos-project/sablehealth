@@ -127,6 +127,26 @@ private slots:
         QCOMPARE(m_model->dashboardSlots(), QVariantList({1, 0, 3, 5}));
     }
 
+    void historyGraphSelectsDatesAndKeepsGapsAndNegativeValues() {
+        using GoogleHealth::Status;
+        GoogleHealth::Summary summary{QDate::currentDate(), {{13, {Status::Available, 9950}}}};
+        summary.range.query = {13, 7, true}; summary.range.end = summary.date;
+        for (int i = 0; i < 7; ++i)
+            summary.range.points.append({summary.date.addDays(i - 6), i == 2 ? GoogleHealth::Metric{} : GoogleHealth::Metric{Status::Available, 9950 + i * 10}});
+        QVERIFY(load(summary)); QVERIFY(page("History"));
+        auto chart = item("rangeChart"); QVERIFY(chart);
+        QTRY_VERIFY(chart->property("lower").toDouble() < 0);
+        chart->forceActiveFocus(); QTest::keyClick(m_window, Qt::Key_Home);
+        QTRY_COMPARE(chart->property("selectedIndex").toInt(), 0);
+        QTest::keyClick(m_window, Qt::Key_Right); QTest::keyClick(m_window, Qt::Key_Right);
+        QTRY_COMPARE(chart->property("selectedIndex").toInt(), 2);
+        auto value = item("rangeSelectedValue"); QVERIFY(value);
+        QTRY_VERIFY(value->property("text").toString().contains(QString::fromUtf8("—")));
+        QTest::keyClick(m_window, Qt::Key_End);
+        QTRY_COMPARE(chart->property("selectedIndex").toInt(), 6);
+        QVERIFY(snapshot("synthetic-negative-history-with-gap"));
+    }
+
     void historyWindowsAtSupportedSizesAndThemes() {
         m_model->setDemo(true);
         QVERIFY(page("History"));

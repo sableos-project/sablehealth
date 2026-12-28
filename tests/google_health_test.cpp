@@ -176,7 +176,7 @@ private slots:
                 const auto end = obj.value("range").toObject().value("end").toObject().value("date").toObject();
                 if (start != civil(Day).value("date").toObject() && end != civil(Day.addDays(1)).value("date").toObject())
                     return Response{status, "{}"};
-                return rollup({bucket("steps", "count", "1234")});
+                return rollup({bucket("steps", "countSum", "1234")});
             };
             const auto summary = fetchSession(Day, "synthetic.token", manager, {}, {}, {1, 90, true});
             if (status == 500) {

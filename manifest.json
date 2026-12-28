@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "sablehealth",
   "name": "Sable Health",
-  "description": "Read-only wellness viewer (SH-N1 independent preview)",
+  "description": "Read-only wellness viewer (SH-N2 independent preview)",
   "version": "0.4.0",
   "entryPoint": "HealthApp.qml",
   "icon": "assets/icon.svg",

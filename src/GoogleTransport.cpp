@@ -143,9 +143,13 @@ QList<Response> Transport::batch(const QList<Request> &plans) {
 }
 
 void Transport::preload(const QList<Request> &plans) {
-    const auto responses = batch(plans);
-    for (qsizetype i = 0; i < plans.size(); ++i)
-        m_cache.insert(key(plans[i]), responses[i]);
+    QList<Request> missing;
+    for (const auto &plan : plans)
+        if (!m_cache.contains(key(plan))) missing.append(plan);
+    if (missing.isEmpty()) return;
+    const auto responses = batch(missing);
+    for (qsizetype i = 0; i < missing.size(); ++i)
+        m_cache.insert(key(missing[i]), responses[i]);
 }
 
 Response Transport::fetch(const Request &plan) {
@@ -157,7 +161,7 @@ Response Transport::fetch(const Request &plan) {
         return {0, {}, stopped};
     const auto id = key(plan);
     if (m_cache.contains(id))
-        return m_cache.take(id);
+        return m_cache.value(id);
     if (stopped != Issue::None)
         return {0, {}, stopped};
     return batch({plan}).first();

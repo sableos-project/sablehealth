@@ -128,7 +128,7 @@ private slots:
 
     void dailyMetricsValidateFieldsWithoutAveraging() {
         for (const auto id : {4, 5, 11, 12, 15}) {
-            const auto response = rows({daily(Day, id, {{QString::fromUtf8(sh_provider_field(id, 2)), 50.0}})});
+            const auto response = rows({daily(Day, id, {{QString::fromUtf8(sh_provider_field(id, 2)), id == 4 ? QJsonValue("50") : QJsonValue(50.0)}})});
             const auto result = History::read(Day, {id, 7, true}, [&](const Request &) { return response; });
             QCOMPARE(result.points.last().metric.status, Status::Available);
             QCOMPARE(result.points.last().metric.value, 50);
