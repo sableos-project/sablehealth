@@ -31,7 +31,7 @@ QString HealthModel::widgetAvailability(int id) const {
     if (id < 0 || id >= sh_widget_count()) return QStringLiteral("Unavailable");
     if (id == 19) return QStringLiteral("Time of the current sync");
     if (id == 14) return QStringLiteral("Illustration using rates you enter");
-    if (sh_provider_kind(id) < 0) return QStringLiteral("Not provided by Google Health");
+    if (sh_provider_kind(id) < 0) return QStringLiteral("Not available in this reader");
     return QStringLiteral("Shown when Google provides a record");
 }
 
