@@ -118,6 +118,8 @@ NativeAccount::NativeAccount(QNetworkAccessManager *network, Browser browser, QO
     connect(&m_candidateExpiry, &QTimer::timeout, this, [this] { fail(QStringLiteral("Google verification expired · Retry connection")); });
     m_deadline.setTimerType(Qt::PreciseTimer);
     m_expiry.setTimerType(Qt::PreciseTimer);
+    // Candidate verification must never round the provider's token lifetime up.
+    m_candidateExpiry.setTimerType(Qt::PreciseTimer);
     connect(&m_server, &QTcpServer::newConnection, this, &NativeAccount::receiveCallback);
     connect(&m_deadline, &QTimer::timeout, this, [this] { fail(QStringLiteral("Authorization timed out")); });
     connect(&m_expiry, &QTimer::timeout, this, [this] {
