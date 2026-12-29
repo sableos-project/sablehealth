@@ -132,7 +132,7 @@ private slots:
         GoogleHealth::Summary summary{QDate::currentDate(), {{13, {Status::Available, 9950}}}};
         summary.range.query = {13, 7, true}; summary.range.end = summary.date;
         for (int i = 0; i < 7; ++i)
-            summary.range.points.append({summary.date.addDays(i - 6), i == 2 ? GoogleHealth::Metric{} : GoogleHealth::Metric{Status::Available, 9950 + i * 10}});
+            summary.range.points.append({summary.date.addDays(i - 6), (i % 2 == 0 && i != 0) ? GoogleHealth::Metric{} : GoogleHealth::Metric{Status::Available, 9950 + i * 10}});
         QVERIFY(load(summary)); QVERIFY(page("History"));
         auto chart = item("rangeChart"); QVERIFY(chart);
         QTRY_VERIFY(chart->property("lower").toDouble() < 0);
@@ -144,6 +144,18 @@ private slots:
         QTRY_VERIFY(value->property("text").toString().contains(QString::fromUtf8("—")));
         QTest::keyClick(m_window, Qt::Key_End);
         QTRY_COMPARE(chart->property("selectedIndex").toInt(), 6);
+        auto plot = item("rangePlot"); QVERIFY(plot);
+        auto grab = plot->grabToImage(); QVERIFY(grab); QTRY_VERIFY(!grab->image().isNull());
+        const auto image = grab->image();
+        const double lower = chart->property("lower").toDouble(), upper = chart->property("upper").toDouble();
+        const int x = qRound(3.5 * image.width() / 7.0);
+        const int y = qRound((plot->height() - 5 - (-0.36 - lower) / (upper - lower) * (plot->height() - 10)) * image.height() / plot->height());
+        bool marker = false;
+        for (int dy = -3; dy <= 3; ++dy) for (int dx = -3; dx <= 3; ++dx) {
+            const auto color = image.pixelColor(qBound(0, x + dx, image.width() - 1), qBound(0, y + dy, image.height() - 1));
+            marker = marker || (color.blue() > color.red() + 20 && color.blue() > 100);
+        }
+        QVERIFY2(marker, "An isolated, unselected reading must remain visible between gaps");
         QVERIFY(snapshot("synthetic-negative-history-with-gap"));
     }
 

@@ -96,6 +96,15 @@ Rectangle {
                     }
                 }
                 ctx.stroke()
+                if (chart.plotType !== 0) {
+                    for (let i = 0; i < chart.rows.length; ++i) {
+                        const value = chart.rows[i].plot
+                        if (!chart.number(value)) continue
+                        const x = (i + 0.5) * step
+                        const y = height - 5 - (value - chart.lower) / (chart.upper - chart.lower) * (height - 10)
+                        ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI * 2); ctx.fill()
+                    }
+                }
                 const selected = chart.selectedRow.plot
                 if (chart.number(selected)) {
                     const x = (chart.selectedIndex + 0.5) * step
