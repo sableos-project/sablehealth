@@ -19,6 +19,8 @@ QByteArray tokenBody() {
 class Reply final : public QNetworkReply {
 public:
     QByteArray data;
+    bool closeBeforeReady = false;
+    bool closeAfterReady = false;
     explicit Reply(QByteArray body, QObject *parent, int status = 200, int delay = 0,
                    QNetworkReply::NetworkError networkError = QNetworkReply::NoError)
         : QNetworkReply(parent), data(std::move(body)) {
@@ -32,10 +34,14 @@ public:
     }
     void deliver() {
         if (isFinished()) return;
+        if (closeBeforeReady) QIODevice::close();
         emit readyRead();
-        if (!isFinished()) { setFinished(true); emit finished(); }
+        if (!isFinished()) {
+            if (closeAfterReady) QIODevice::close();
+            setFinished(true); emit finished();
+        }
     }
-    void abort() override { setError(OperationCanceledError, "synthetic"); setFinished(true); emit finished(); }
+    void abort() override { if (isFinished()) return; setError(OperationCanceledError, "synthetic"); QIODevice::close(); setFinished(true); emit finished(); }
     void retryAfter(const QByteArray &value) { setRawHeader("Retry-After", value); }
     qint64 bytesAvailable() const override { return data.size() + QNetworkReply::bytesAvailable(); }
     qint64 readData(char *out, qint64 count) override {
@@ -60,6 +66,9 @@ public:
     QNetworkReply::NetworkError identityError = QNetworkReply::NoError;
     QNetworkReply::NetworkError tokenError = QNetworkReply::NoError;
     QByteArray identityRetryAfter;
+    bool closeToken = false;
+    bool closeIdentity = false;
+    bool closeBeforeReady = false;
     QPointer<Reply> identityReply;
     QNetworkReply *createRequest(Operation operation, const QNetworkRequest &request, QIODevice *data) override {
         if (operation == GetOperation) {
@@ -71,6 +80,8 @@ public:
             Q_ASSERT(request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt() == QNetworkRequest::ManualRedirectPolicy);
             const auto status = identityStatuses.isEmpty() ? identityStatus : identityStatuses.takeFirst();
             identityReply = new Reply(identity, this, status, identityDelay, identityError);
+            identityReply->closeBeforeReady = closeIdentity && closeBeforeReady;
+            identityReply->closeAfterReady = closeIdentity;
             if (!identityRetryAfter.isEmpty()) identityReply->retryAfter(identityRetryAfter);
             return identityReply;
         }
@@ -81,7 +92,10 @@ public:
         Q_ASSERT(data);
         lastForm = data->readAll();
         Q_ASSERT(lastForm.contains("code_verifier="));
-        return new Reply(body, this, tokenStatus, 0, tokenError);
+        auto *reply = new Reply(body, this, tokenStatus, 0, tokenError);
+        reply->closeBeforeReady = closeToken && closeBeforeReady;
+        reply->closeAfterReady = closeToken;
+        return reply;
     }
 };
 void callback(const QUrl &url, const QByteArray &code, bool validState = true) {

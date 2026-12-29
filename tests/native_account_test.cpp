@@ -7,6 +7,30 @@ using namespace NativeTest;
 class NativeAccountTest : public QObject {
     Q_OBJECT
 private slots:
+    void init() { QTest::failOnWarning(QRegularExpression("QIODevice::read.*device not open")); }
+
+    void closedRepliesCannotPromoteCredentials_data() {
+        QTest::addColumn<bool>("identity"); QTest::addColumn<bool>("beforeReady");
+        QTest::newRow("token-closed-before-read") << false << true;
+        QTest::newRow("token-closed-after-read") << false << false;
+        QTest::newRow("identity-closed-before-read") << true << true;
+        QTest::newRow("identity-closed-after-read") << true << false;
+    }
+
+    void closedRepliesCannotPromoteCredentials() {
+        QFETCH(bool, identity); QFETCH(bool, beforeReady);
+        Manager manager; manager.closeToken = !identity; manager.closeIdentity = identity; manager.closeBeforeReady = beforeReady;
+        QUrl url; NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        QSignalSpy state(&account, &NativeAccount::stateChanged), authorized(&account, &NativeAccount::authorized);
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
+        account.authorize(QUrl::fromLocalFile(client.fileName())); callback(url, "code=synthetic");
+        QTRY_VERIFY(!account.pending());
+        QVERIFY(!account.connected() && account.token().isEmpty()); QCOMPARE(authorized.count(), 0);
+        QCOMPARE(manager.identityCalls, identity ? 1 : 0);
+        QVERIFY(state.last()[0].toString().contains("closed before completion"));
+    }
+
     void policyAndFailures() {
         QCOMPARE(NativeAccount::challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
                  QByteArray("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"));
