@@ -47,9 +47,11 @@ bool sleepRecord(const QJsonObject &value, const QString &label, bool selected, 
     const auto interval = value.value("interval").toObject();
     const auto start = providerSessionTime(interval, "start");
     const auto end = providerSessionTime(interval, "end");
-    if (!start.isValid() || !end.isValid() || end <= start || start.secsTo(end) > 48 * 60 * 60)
+    const auto timeline = parseSleepTimeline(value);
+    if (!start.isValid() || !end.isValid() || (timeline.duration == 0 && (end <= start || start.secsTo(end) > 48 * 60 * 60)))
         return false;
     result = {label, start.time().toString("HH:mm") + " – " + end.time().toString("HH:mm"), -1, selected};
+    result.timeline = timeline;
     const auto summary = value.value("summary");
     if (summary.isUndefined()) return true;
     if (!summary.isObject()) return false;

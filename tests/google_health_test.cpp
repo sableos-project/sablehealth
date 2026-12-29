@@ -158,6 +158,60 @@ protected:
 class GoogleHealthTest : public QObject {
     Q_OBJECT
 private slots:
+    void sleepChronologyValidation() {
+        const auto interval = QJsonObject{{"startTime", "2026-11-01T04:00:00Z"},
+            {"endTime", "2026-11-01T11:00:00Z"}, {"startUtcOffset", "-14400s"}, {"endUtcOffset", "-18000s"}};
+        const auto period = [](QString start, QString end, QString kind, QString offset = "-18000s") {
+            return QJsonObject{{"startTime", start}, {"endTime", end}, {"startUtcOffset", offset},
+                {"endUtcOffset", offset}, {"type", kind}};
+        };
+        const auto awake = period("2026-11-01T07:00:00Z", "2026-11-01T07:15:00Z", "AWAKE");
+        const auto deep = period("2026-11-01T04:00:00Z", "2026-11-01T06:00:00Z", "DEEP", "-14400s");
+        const auto rem = period("2026-11-01T08:00:00Z", "2026-11-01T11:00:00Z", "REM");
+        QJsonObject sleep{{"interval", interval}, {"stages", QJsonArray{rem, awake, deep}}};
+        const auto parsed = parseSleepTimeline(sleep);
+        QCOMPARE(parsed.duration, 7 * 3600000LL);
+        QCOMPARE(parsed.start, QStringLiteral("2026-11-01 00:00:00"));
+        QCOMPARE(parsed.end, QStringLiteral("2026-11-01 06:00:00"));
+        QCOMPARE(parsed.periods.size(), 3);
+        QCOMPARE(parsed.periods[0].type, QStringLiteral("DEEP"));
+        QCOMPARE(parsed.periods[1].offset, 3 * 3600000LL);
+        QCOMPARE(parsed.periods[1].duration, 15 * 60000LL);
+        // Missing ranges are not filled; overlaps and out-of-session stages fail closed.
+        for (const auto &invalid : QJsonArray{QJsonArray{deep, deep},
+                QJsonArray{period("2026-11-01T03:00:00Z", "2026-11-01T05:00:00Z", "LIGHT")},
+                QJsonArray{period("2026-11-01T10:00:00Z", "2026-11-01T12:00:00Z", "LIGHT")},
+                QJsonArray{period("2026-11-01T07:00:00", "2026-11-01T08:00:00Z", "LIGHT")},
+                QJsonArray{period("2026-11-01T07:00:00Z", "2026-11-01T07:00:00Z", "LIGHT")}, false, QJsonArray{}}) {
+            sleep["stages"] = invalid;
+            QVERIFY(parseSleepTimeline(sleep).periods.isEmpty());
+        }
+        sleep["stages"] = QJsonArray{period("2026-11-01T07:00:00Z", "2026-11-01T08:00:00Z", "FUTURE_STAGE")};
+        QCOMPARE(parseSleepTimeline(sleep).periods.first().type, QStringLiteral("UNKNOWN"));
+        sleep["stages"] = QJsonArray{awake, rem};
+        sleep["summary"] = QJsonObject{{"minutesAsleep", "360"}};
+        sleep["metadata"] = QJsonObject{{"mainSleep", true}};
+        const auto result = read(QDate(2026, 11, 1), [&](const Request &plan) {
+            return plan.url.path().contains("/sleep/") ? sleepRows({QJsonObject{{"sleep", sleep}}}) : Response{200, "{}"};
+        });
+        QCOMPARE(result.primaryTimeline.periods.size(), 2);
+        sleep.remove("stages");
+        QVERIFY(parseSleepTimeline(sleep).periods.isEmpty());
+        // Raw individual records need their own chronology and must not alter primary totals.
+        auto raw = originSleep("raw-timeline", "FITBIT", "", 420);
+        auto rawSleep = raw.value("sleep").toObject();
+        rawSleep["interval"] = QJsonObject{{"startTime", "2026-12-24T23:00:00Z"},
+            {"endTime", "2026-12-25T07:00:00Z"}, {"startUtcOffset", "0s"}, {"endUtcOffset", "0s"}};
+        rawSleep["stages"] = QJsonArray{period("2026-12-25T01:00:00Z", "2026-12-25T02:00:00Z", "LIGHT", "0s")};
+        raw["sleep"] = rawSleep;
+        const auto sources = origins({{2, QJsonArray{raw, originSleep("other", "HEALTH_KIT", "", 380)}}});
+        QCOMPARE(sources.sleepRecords.size(), 2);
+        QVERIFY(sources.primaryTimeline.periods.isEmpty());
+        for (const auto &record : sources.sleepRecords) {
+            QCOMPARE(record.timeline.periods.size(), record.origin.contains("Fitbit") ? 1 : 0);
+        }
+    }
+
     void init() { QTest::failOnWarning(QRegularExpression("QIODevice::read.*device not open")); }
 
     void realHttpReplyAbortIsQuiet_data() {

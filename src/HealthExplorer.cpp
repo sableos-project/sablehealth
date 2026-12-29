@@ -9,7 +9,7 @@ bool HealthModel::commitPreferences(const Preferences::State &state) {
         m_preferencesStatus = QStringLiteral("Choose four different widgets and supported display styles.");
         emit preferencesChanged(); return false;
     }
-    if (state.appearance == m_preferences.appearance && state.widgets == m_preferences.widgets && state.styles == m_preferences.styles && m_preferencesStatus.isEmpty())
+    if (state.appearance == m_preferences.appearance && state.widgets == m_preferences.widgets && state.styles == m_preferences.styles && state.stepGoal == m_preferences.stepGoal && m_preferencesStatus.isEmpty())
         return true;
     if (!Preferences::save(m_preferencesFile, state)) {
         m_preferencesStatus = QStringLiteral("Layout could not be saved · Previous choices kept");
@@ -104,7 +104,7 @@ QString HealthModel::rangeStatus() const {
         return (range.stale ? QStringLiteral("Previous sync · ") : QString{})
             + GoogleHealth::issueText({GoogleHealth::Status::Held, -1, false, range.issue, range.httpStatus});
     const auto rows = rangeRows();
-    if (rows.isEmpty()) return QStringLiteral("Use Sync now to read this window");
+    if (rows.isEmpty()) return QStringLiteral("Pull to refresh or press R to read this window");
     int plotted = 0;
     for (const auto &row : rows) if (!row.toMap().value("plot").isNull()) ++plotted;
     return QStringLiteral("%1 days · %2 numeric readings · %3 gaps%4").arg(m_query.days).arg(plotted)

@@ -1,6 +1,8 @@
 # Security and privacy
 
-## Current 0.4.1 boundary
+## Current 0.6.0 boundary
+
+SH-N3 adds in-memory stage intervals bounded to a session of at most 48 hours and no more than 2048 reported stages. Invalid/overlapping chronology is withheld without fabricating stage order. Stage/source labels are rendered as plain text. Settings persist only layout, theme and an optional goal; schema 1 remains readable. No change to OAuth, Google scopes, persistence of health records or network destinations. Test binaries and synthetic screenshots are staged outside the installed executable; device QA disables the real D-Bus session and isolates configuration/home before invoking those binaries. No actual health or account screenshots are collected.
 
 The app requests offline access to the same three Google Health read-only scopes. Access tokens and health data remain in session memory. Only the Desktop client identity/secret, refresh token and exact scope set are persisted, as one private Secret Service item with fixed non-personal lookup attributes. No credential enters QML, logs, ordinary config files or the source tree. The system keyring is required; no fallback file is written. A separate private atomic policy file contains only 1 or 0 to enable silent restoration. The local D-Bus plain transfer session matches the platform DAV adapter; keyring storage/unlock is owned by the OS service. No custom cryptography is implemented.
 

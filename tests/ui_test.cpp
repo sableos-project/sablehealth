@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "HealthModel.h"
 #include "LiveFixtures.h"
+#include "AccountHarness.h"
+#include <atomic>
+#include <QTemporaryFile>
 #include <QDir>
 #include <QFile>
 #include <QStandardPaths>
@@ -9,6 +12,7 @@
 #include <QImage>
 #include <QJSValue>
 #include <QQmlApplicationEngine>
+#include <QQmlError>
 #include <QQuickItem>
 #include <QQuickItemGrabResult>
 #include <QQuickStyle>
@@ -17,17 +21,25 @@
 #include <QTemporaryDir>
 #include <memory>
 
+namespace {
+bool useTestAccount = false;
+std::atomic_int refreshCalls{0};
+}
 class UiTest final : public QObject {
     Q_OBJECT
     std::unique_ptr<QQmlApplicationEngine> m_engine;
     QQuickWindow *m_window = nullptr;
     QObject *m_health = nullptr;
     HealthModel *m_model = nullptr;
+    QStringList m_qmlWarnings;
 
     bool load(GoogleHealth::Summary summary = {}) {
         m_engine.reset();
         HealthModel::seedSession(std::move(summary));
         m_engine = std::make_unique<QQmlApplicationEngine>();
+        connect(m_engine.get(), &QQmlEngine::warnings, this, [this](const QList<QQmlError> &warnings) {
+            for (const auto &warning : warnings) m_qmlWarnings.append(warning.toString());
+        });
         m_engine->load(QUrl(QStringLiteral("qrc:/qt/qml/Sable/Health/Main.qml")));
         if (m_engine->rootObjects().size() != 1)
             return false;
@@ -89,22 +101,36 @@ class UiTest final : public QObject {
         // Resizing and page changes need a polish/render turn before capture.
         m_window->requestUpdate();
         QTest::qWait(30);
-        return QDir().mkpath(folder) && m_window->grabWindow().save(folder + '/' + name + ".png");
+        QImage previous;
+        for (int attempt = 0; attempt < 20; ++attempt) {
+            const auto frame = m_window->grabWindow();
+            if (!frame.isNull() && frame == previous)
+                return QDir().mkpath(folder) && frame.save(folder + '/' + name + ".png");
+            previous = frame;
+            m_window->requestUpdate();
+            QTest::qWait(40);
+        }
+        return false; // An unstable or empty frame is not evidence.
     }
 
 private slots:
     void init() {
+        m_qmlWarnings.clear();
         QFile::remove(Preferences::path());
         QVERIFY(load());
         QTRY_VERIFY(m_window->isActive());
-        QTRY_COMPARE(m_health->property("width").toDouble(), 549.0);
+        if (!qEnvironmentVariableIsSet("SABLEHEALTH_PHYSICAL_ROUTE"))
+            QTRY_COMPARE(m_health->property("width").toDouble(), 549.0);
+        else QTRY_VERIFY(m_health->property("width").toDouble() >= 240.0);
     }
 
     void cleanup() {
         m_engine.reset();
+        useTestAccount = false;
         m_window = nullptr;
         m_health = nullptr;
         m_model = nullptr;
+        QVERIFY2(m_qmlWarnings.isEmpty(), qPrintable(m_qmlWarnings.join('\n')));
     }
 
     void historyPopupBackAndSavedLayout() {
@@ -269,17 +295,18 @@ private slots:
             QVERIFY(snapshot(QString::fromLatin1(appearance).toLower() + "-settings"));
         }
         QVERIFY(page("Dashboard"));
-        QVERIFY(item("quickSync"));
+        QVERIFY(!item("quickSync"));
+        QVERIFY(!item("historySync"));
         QVERIFY(item("quickDay0"));
         QVERIFY(!item("demoButton"));
 
     }
 
     void recordDayChoices() {
-        QVERIFY(page("Sources"));
+        QVERIFY(page("Dashboard"));
         QCOMPARE(m_model->recordDayOffset(), 0);
-        auto yesterday = item("recordDay1");
-        auto today = item("recordDay0");
+        auto yesterday = item("quickDay1");
+        auto today = item("quickDay0");
         QVERIFY(yesterday && today);
         yesterday->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(m_window, Qt::Key_Return);
@@ -290,6 +317,9 @@ private slots:
         QTRY_COMPARE(m_model->recordDayOffset(), 0);
         QVERIFY(today->property("selected").toBool());
         QVERIFY(!m_model->busy());
+        QVERIFY(page("Sources"));
+        QVERIFY(!item("recordDay0"));
+        QVERIFY(!item("recordDay1"));
         QVERIFY(snapshot("sources-today-synthetic"));
     }
 
@@ -510,6 +540,117 @@ private slots:
         QTRY_VERIFY(!item("sleepOrigin0"));
     }
 
+    void sleepChronologyModesAndHistoryText() {
+        auto records = liveFixture();
+        records.primaryTimeline = timelineFixture();
+        records.sleepRecords = {{"Synthetic primary", "23:00 – 04:00", 240, true, records.primaryTimeline},
+                                {"Synthetic other", "01:00 – 02:00", 60, false}};
+        QVERIFY(load(records));
+        m_model->setStepGoal(4000);
+        QTRY_VERIFY(item("stepsGoalRing") && item("stepsGoalRing")->isVisible());
+        QTRY_VERIFY(item("sleepChronologyStrip") && item("sleepChronologyStrip")->isVisible());
+        QVERIFY(!item("stepsSparkline"));
+        QVERIFY(page("Sleep"));
+        QTRY_VERIFY(item("sleepTransitionGraph") && item("sleepTransitionGraph")->isVisible());
+        QVERIFY(item("sleepPeriod0"));
+        for (const auto &mode : {"sleepChartDonut", "sleepChartStacked", "sleepChartTimeline", "sleepTextMode"}) {
+            auto button = item(mode); QVERIFY(button);
+            button->forceActiveFocus(Qt::TabFocusReason); QTest::keyClick(m_window, Qt::Key_Return);
+            QTRY_VERIFY(button->property("selected").toBool());
+            QVERIFY(snapshot(QString("synthetic-") + mode));
+        }
+        QVERIFY(!item("sleepTransitionGraph")->isVisible());
+        auto screen = item("sleepScreen"); QVERIFY(screen);
+        QVERIFY(screen->setProperty("session", 1));
+        QTRY_VERIFY(item("sleepTimelineUnavailable")->isVisible());
+        QTRY_VERIFY(!item("detailCards")->isVisible());
+        QTRY_VERIFY(!item("sleepPeriod0"));
+        QVERIFY(screen->setProperty("session", 0));
+        QTRY_VERIFY(item("sleepPeriod0"));
+        QVERIFY(page("History"));
+        auto textMode = item("historyTextMode"); QVERIFY(textMode);
+        textMode->forceActiveFocus(); QTest::keyClick(m_window, Qt::Key_Return);
+        QTRY_VERIFY(item("historyTextRows")->isVisible());
+        QVERIFY(!item("rangeChart")->isVisible());
+        QVERIFY(snapshot("synthetic-history-text"));
+        QVERIFY(!item("historySync"));
+        m_model->clearSession();
+        QVERIFY(page("Sleep"));
+        QTRY_VERIFY(!item("sleepPeriod0"));
+        QVERIFY(m_model->sleepTimeline().isEmpty());
+    }
+
+    void refreshKeyboardAndPull() {
+        useTestAccount = true;
+        refreshCalls = 0;
+        QVERIFY(load());
+        QTemporaryFile client;
+        QVERIFY(client.open());
+        client.write(R"({"installed":{"client_id":"synthetic.apps.googleusercontent.com"}})");
+        client.flush();
+        m_model->connectGoogle(QUrl::fromLocalFile(client.fileName()));
+        QTRY_VERIFY(m_model->connected() && !m_model->busy());
+        for (const auto &name : {"Dashboard", "Sleep", "Move", "Vitals", "Trends", "History"}) {
+            QVERIFY(page(name));
+            QTRY_VERIFY(!m_model->busy());
+            const int before = refreshCalls.load();
+            QTest::keyClick(m_window, Qt::Key_R);
+            QTRY_COMPARE(refreshCalls.load(), before + 1);
+            QTRY_VERIFY(!m_model->busy());
+        }
+        QVERIFY(page("Dashboard"));
+        auto scroll = item("pageScroll"); QVERIFY(scroll);
+        QTRY_VERIFY(scroll->property("atYBeginning").toBool());
+        const auto from = scroll->mapToScene(QPointF(scroll->width() / 2, 12)).toPoint();
+        const int distance = int(scroll->height()) - 24;
+        QVERIFY(distance > 100);
+        const auto before = refreshCalls.load();
+        QTest::mousePress(m_window, Qt::LeftButton, Qt::NoModifier, from);
+        for (int i = 1; i <= 8; ++i)
+            QTest::mouseMove(m_window, from + QPoint(0, distance * i / 8), 15);
+        QTRY_VERIFY(m_health->property("refreshArmed").toBool());
+        QTest::mouseRelease(m_window, Qt::LeftButton, Qt::NoModifier, from + QPoint(0, distance));
+        QTRY_COMPARE(refreshCalls.load(), before + 1);
+        QTRY_VERIFY(!m_model->busy());
+        QVERIFY(page("Sources"));
+        QVERIFY(!item("quickSync") && !item("historySync"));
+        auto sync = item("syncNowButton"); QVERIFY(sync && sync->isVisible());
+        const int sourceBefore = refreshCalls.load();
+        sync->forceActiveFocus(); QTest::keyClick(m_window, Qt::Key_Return);
+        QTRY_COMPARE(refreshCalls.load(), sourceBefore + 1);
+        QTRY_VERIFY(!m_model->busy());
+        const int idle = refreshCalls.load();
+        QTest::keyClick(m_window, Qt::Key_R);
+        QTest::qWait(150);
+        QCOMPARE(refreshCalls.load(), idle);
+        auto disconnect = item("disconnectButton"); QVERIFY(disconnect && disconnect->isVisible());
+        disconnect->forceActiveFocus(); QTest::keyClick(m_window, Qt::Key_Return);
+        auto dialog = m_window->findChild<QObject *>("disconnectDialog"); QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY(m_model->connected());
+        m_model->clearSession();
+        QTRY_VERIFY(!m_model->sessionActive());
+    }
+
+    // The same UI binary can route through every screen on the physical compositor.
+    // No real account, keyring, health records or system-level screenshots are used.
+    void deviceVisualRoutes() {
+        auto records = liveFixture();
+        records.primaryTimeline = timelineFixture();
+        records.sleepRecords = {{"Synthetic primary", "23:00 – 04:00", 240, true, records.primaryTimeline}};
+        QVERIFY(load(records)); m_model->setStepGoal(4000);
+        for (const auto &theme : {"Light", "Dark"}) {
+            m_model->setAppearance(theme);
+            for (const auto &name : {"Dashboard", "Sleep", "Move", "Vitals", "Trends", "History", "Sources", "Settings", "Help", "Methods"}) {
+                QVERIFY(page(name));
+                QTRY_COMPARE(m_health->property("page").toString(), QString::fromLatin1(name));
+                QVERIFY(snapshot(QString("route-") + theme + '-' + name));
+            }
+        }
+    }
+
     void syntheticProviderGraphScaleAndAttribution() {
         GoogleHealth::Summary summary{QDate(2026, 12, 25), {{0, {GoogleHealth::Status::Available, 20000}}}};
         summary.history.insert(0, {10000, 13000, 12000, 20000, 24000, 18000, 16000});
@@ -541,12 +682,31 @@ private slots:
 int main(int argc, char **argv) {
     QTemporaryDir config;
     if (!config.isValid()) return 2;
+    qputenv("HOME", config.path().toUtf8());
     qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
+    qputenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent-sablehealth-test-bus");
     QStandardPaths::setTestModeEnabled(true);
     QGuiApplication app(argc, argv);
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     qmlRegisterSingletonType<HealthModel>("Sable.Health", 1, 0, "HealthModel",
-        [](QQmlEngine *engine, QJSEngine *) -> QObject * { return new HealthModel(engine); });
+        [](QQmlEngine *engine, QJSEngine *) -> QObject * {
+            if (!useTestAccount) return new HealthModel(engine);
+            auto *network = new NativeTest::Manager;
+            auto *account = new NativeTest::TestAccount(network, [](const QUrl &url) {
+                NativeTest::callback(url, "code=synthetic");
+                return true;
+            });
+            network->setParent(account);
+            auto *model = new HealthModel(account, [](QDate date, const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
+                ++refreshCalls;
+                QThread::msleep(80);
+                auto summary = liveFixture();
+                summary.date = date;
+                return summary;
+            }, engine);
+            account->setParent(model);
+            return model;
+        });
     UiTest test;
     return QTest::qExec(&test, argc, argv);
 }

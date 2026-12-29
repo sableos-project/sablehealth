@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "HealthModel.h"
+#include "LiveFixtures.h"
 #include "GoogleHistory.h"
 #include "HealthFormat.h"
 #include <QJsonArray>
@@ -104,6 +105,34 @@ private slots:
         QVERIFY(general.sleepSegments().isEmpty());
         QCOMPARE(general.metric(3).value("graph").toInt(), 0);
         model.clearSession(); QVERIFY(model.sleepSegments().isEmpty());
+    }
+
+    void sleepTimelineAndStepGoalPreferences() {
+        auto summary = liveFixture();
+        summary.primaryTimeline = timelineFixture();
+        summary.sleepRecords = {{"Synthetic", "23:00 – 04:00", 240, true, summary.primaryTimeline},
+                                {"Other", "01:00 – 02:00", 60, false}};
+        HealthModel::seedSession(summary); HealthModel model;
+        QCOMPARE(model.stepGoal(), 0);
+        QCOMPARE(model.stepProgress(), -1.0);
+        model.setStepGoal(4000); QCOMPARE(model.stepGoal(), 4000);
+        QCOMPARE(model.stepProgress(), 0.3);
+        model.setStepGoal(7); QCOMPARE(model.stepGoal(), 4000);
+        const auto graph = model.sleepTimeline();
+        QVERIFY(graph.value("gap").toBool());
+        QCOMPARE(graph.value("periods").toList().size(), 5);
+        QVERIFY(!model.sleepTimeline(0).isEmpty());
+        QVERIFY(model.sleepTimeline(1).isEmpty());
+        QVERIFY(model.sleepTimeline(8).isEmpty());
+        double sum = 0;
+        for (const auto &piece : graph.value("totals").toList()) sum += piece.toMap().value("fraction").toDouble();
+        QVERIFY(qAbs(sum - 1.0) < 0.00001);
+        model.setRecordDayOffset(1); QVERIFY(model.sleepTimeline().isEmpty());
+        QVERIFY(model.sleepTimeline(0).isEmpty());
+        QCOMPARE(model.stepProgress(), -1.0);
+        HealthModel restarted; QCOMPARE(restarted.stepGoal(), 4000);
+        QVERIFY(!restarted.sessionActive());
+        restarted.setStepGoal(0); QCOMPARE(restarted.stepGoal(), 0);
     }
 
     void defaultsAndPrivacy() {
@@ -434,6 +463,7 @@ private slots:
                 result.history[0] = {1, 2, 3, 4, 5, 6, 7};
                 result.range.points = {{date, {GoogleHealth::Status::Available, 1234}}};
                 result.stageTotals = {{"LIGHT", 282}};
+                result.primaryTimeline = timelineFixture();
                 result.descriptions[3] = "LIGHT 282m";
                 result.descriptions[10] = "23:10 – 07:30";
             } else if (mode.load() == 1) {
@@ -487,6 +517,7 @@ private slots:
         QVERIFY(model.rangeStatus().contains("Previous sync"));
         QVERIFY(!model.rangeRows().isEmpty());
         QVERIFY(!model.sleepSegments().isEmpty());
+        QVERIFY(model.sleepTimeline().value("stale").toBool());
         QCOMPARE(model.history(0).size(), 7);
         mode.store(2);
         model.refresh();
@@ -494,6 +525,7 @@ private slots:
         QCOMPARE(model.metric(0).value("value").toString(), QString::fromUtf8("—"));
         QCOMPARE(model.metric(13).value("value").toString(), QString::fromUtf8("—"));
         QVERIFY(model.history(0).isEmpty());
+        QVERIFY(model.sleepTimeline().isEmpty());
         mode.store(0);
         model.refresh();
         QTRY_VERIFY(!model.busy());

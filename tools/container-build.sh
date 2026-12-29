@@ -16,7 +16,7 @@ cargo --version >/work/cargo-version.txt
 printf '%s\n' "$target_qt" >/work/qt-version.txt
 cmake -S /src -B /work/build -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE=/src/packaging/docker/alpine-aarch64.cmake \
-    -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+    -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DSABLEHEALTH_TARGET_UI_QA=ON \
     -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
     -DCMAKE_SKIP_BUILD_RPATH=TRUE
 cmake --build /work/build --parallel "${JOBS:-4}"
@@ -35,6 +35,14 @@ readelf -d "$binary" >/work/elf-dependencies.txt
 test -z "$(readelf -d "$binary" | grep -E '\((RPATH|RUNPATH)\)' || true)" || {
     echo HOLD_BUILD_RPATH >&2; exit 2;
 }
+# QA fixtures are only in this standalone developer archive, outside the installed app.
+mkdir -p /work/stage/qa
+for target in ui_test model_test google_health_test history_test; do
+    test -x "/work/build/$target"
+    cp "/work/build/$target" "/work/stage/qa/$target"
+    readelf -h "/work/stage/qa/$target" | grep -Eq 'Machine:.*AArch64'
+    readelf -l "/work/stage/qa/$target" | grep -q '/lib/ld-musl-aarch64.so.1'
+done
 cp /src/LICENSE /src/README.md /src/manifest.json /work/stage/
 cp /work/source-commit /work/stage/SOURCE_COMMIT
 cp /work/qt-version.txt /work/stage/QT_VERSION

@@ -16,4 +16,4 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
 cmake --build build --parallel 2
 cmake --build build --target all_qmllint
 ctest --test-dir build --output-on-failure
-echo PASS_SH_N2_LOCAL_NATIVE_TESTS_NOT_PHYSICAL_ACCEPTANCE
+echo PASS_SH_N3_LOCAL_NATIVE_TESTS_NOT_PHYSICAL_ACCEPTANCE

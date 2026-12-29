@@ -188,12 +188,12 @@ private slots:
         const auto path = directory.filePath("config/preferences.json");
         auto first = Preferences::load(path); QVERIFY(first.status.isEmpty());
         QCOMPARE(first.state.widgets, QVariantList({0, 1, 3, 5}));
-        Preferences::State state; state.appearance = "Dark"; state.widgets = {5, 4, 3, 0}; state.styles = {0, 0, 1, 1};
+        Preferences::State state; state.appearance = "Dark"; state.widgets = {5, 4, 3, 0}; state.styles = {0, 0, 1, 1}; state.stepGoal = 8000;
         QVERIFY(Preferences::save(path, state));
         const auto saved = Preferences::load(path); QVERIFY(saved.status.isEmpty());
-        QCOMPARE(saved.state.appearance, state.appearance); QCOMPARE(saved.state.widgets, state.widgets); QCOMPARE(saved.state.styles, state.styles);
+        QCOMPARE(saved.state.appearance, state.appearance); QCOMPARE(saved.state.widgets, state.widgets); QCOMPARE(saved.state.styles, state.styles); QCOMPARE(saved.state.stepGoal, state.stepGoal);
         const auto data = readFile(path); const auto object = QJsonDocument::fromJson(data).object();
-        QCOMPARE(object.size(), 4); QVERIFY(!data.contains("token") && !data.contains("demo") && !data.contains("records"));
+        QCOMPARE(object.size(), 5); QVERIFY(!data.contains("token") && !data.contains("demo") && !data.contains("records"));
         QVERIFY(!(QFile::permissions(path) & (QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ReadOther | QFileDevice::WriteOther)));
         state.widgets = {0, 0, 3, 5}; QVERIFY(!Preferences::save(path, state)); QCOMPARE(readFile(path), data);
         QVERIFY(!Preferences::save("relative.json", Preferences::State{}));

@@ -323,6 +323,50 @@ QDateTime providerSessionTime(const QJsonObject &interval, const QString &edge) 
     return sessionTime(interval, edge);
 }
 
+SleepTimeline parseSleepTimeline(const QJsonObject &sleep) {
+    // A missing/invalid chronology must not become a fabricated timeline from totals.
+    constexpr qint64 maxDuration = 48LL * 60 * 60 * 1000;
+    constexpr int maxPeriods = 2048;
+    const auto instant = [](const QJsonObject &interval, const QString &edge) {
+        const auto value = interval.value(edge + "Time").toString();
+        static const QRegularExpression zone(QStringLiteral("(Z|[+-][0-9]{2}:[0-9]{2})$"));
+        return zone.match(value).hasMatch() ? QDateTime::fromString(value, Qt::ISODateWithMs).toUTC() : QDateTime{};
+    };
+    const auto interval = sleep.value("interval").toObject();
+    const auto start = instant(interval, "start"), end = instant(interval, "end");
+    const auto wallStart = providerSessionTime(interval, "start"), wallEnd = providerSessionTime(interval, "end");
+    const auto length = start.msecsTo(end);
+    const auto stages = sleep.value("stages").toArray();
+    if (!start.isValid() || !end.isValid() || !wallStart.isValid() || !wallEnd.isValid() ||
+        length <= 0 || length > maxDuration || stages.isEmpty() || stages.size() > maxPeriods)
+        return {};
+    const auto label = [](const QDateTime &wall) { return wall.toString("yyyy-MM-dd HH:mm:ss"); };
+    SleepTimeline result{length, label(wallStart), label(wallEnd), {}};
+    for (const auto &entry : stages) {
+        const auto stage = entry.toObject();
+        // The stage schema is an interval with direct instant and offset fields.
+        const auto a = instant(stage, "start"), b = instant(stage, "end");
+        const auto wa = providerSessionTime(stage, "start"), wb = providerSessionTime(stage, "end");
+        const auto offset = start.msecsTo(a), duration = a.msecsTo(b);
+        const auto kind = stage.value("type").toString();
+        if (!a.isValid() || !b.isValid() || !wa.isValid() || !wb.isValid() ||
+            offset < 0 || duration <= 0 || offset + duration > length || kind.isEmpty())
+            return {};
+        const auto type = QStringList{"AWAKE", "LIGHT", "DEEP", "REM", "ASLEEP", "RESTLESS"}.contains(kind)
+            ? kind : QStringLiteral("UNKNOWN");
+        result.periods.append({type, offset, duration, label(wa), label(wb)});
+    }
+    std::sort(result.periods.begin(), result.periods.end(), [](const SleepPeriod &a, const SleepPeriod &b) {
+        return a.offset < b.offset;
+    });
+    qint64 previousEnd = 0;
+    for (const auto &period : result.periods) {
+        if (period.offset < previousEnd) return {};
+        previousEnd = period.offset + period.duration;
+    }
+    return result;
+}
+
 void denySummary(Summary &summary) {
     for (auto &entry : summary.metrics) entry = {Status::Denied, -1};
     summary.history.clear();
@@ -335,6 +379,7 @@ void denySummary(Summary &summary) {
     summary.fetchedAt = {};
     summary.range = {};
     summary.stageTotals.clear();
+    summary.primaryTimeline = {};
 }
 
 Request request(int id, QDate date) {
@@ -439,6 +484,7 @@ static Summary readData(QDate date, const Fetch &fetch, Sources::Context *contex
                 if (!item.value("metadata").toObject().value("mainSleep").toBool())
                     continue;
                 if (context) Sources::remember(*context, 2, row.toObject());
+                result.primaryTimeline = parseSleepTimeline(item);
                 QStringList stages;
                 QSet<QString> stageTypes;
                 bool validStages = true;

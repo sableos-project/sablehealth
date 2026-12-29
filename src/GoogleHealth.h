@@ -35,7 +35,18 @@ struct Metric {
 };
 enum class SourceState { NotRead, Complete, Partial, Denied };
 struct OriginGroup { QString label; QSet<int> categories; int records = 0; };
-struct SleepRecord { QString origin; QString schedule; qint64 minutes = -1; bool selected = false; };
+// Physical elapsed time determines graph geometry; provider civil time labels the periods.
+struct SleepPeriod { QString type; qint64 offset = 0; qint64 duration = 0; QString start; QString end; };
+struct SleepTimeline {
+    qint64 duration = 0; // milliseconds
+    QString start;
+    QString end;
+    QList<SleepPeriod> periods;
+};
+struct SleepRecord {
+    QString origin; QString schedule; qint64 minutes = -1; bool selected = false;
+    SleepTimeline timeline;
+};
 struct HistoryQuery { int metric = 0; int days = 7; bool enabled = false; };
 inline bool operator==(const HistoryQuery &a, const HistoryQuery &b) {
     return a.metric == b.metric && a.days == b.days && a.enabled == b.enabled;
@@ -71,6 +82,7 @@ struct Summary {
     int omittedSleepRecords = 0;
     HistoryRange range;
     QMap<QString, qint64> stageTotals;
+    SleepTimeline primaryTimeline;
 };
 struct Request {
     QUrl url;
@@ -96,5 +108,6 @@ QString issueText(const Metric &metric);
 bool hasReadings(const Metric &metric);
 bool validToken(const QByteArray &token);
 Response collectPages(Request plan, const Fetch &fetch, const char *key);
+SleepTimeline parseSleepTimeline(const QJsonObject &sleep);
 QDateTime providerSessionTime(const QJsonObject &interval, const QString &edge);
 }

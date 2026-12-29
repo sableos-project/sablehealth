@@ -19,7 +19,7 @@ def main():
     cargo = tomllib.loads((ROOT / "core/Cargo.toml").read_text())
     lock = tomllib.loads((ROOT / "core/Cargo.lock").read_text())
     need(manifest["id"] == "sablehealth", "app identity")
-    need(manifest["version"] == cargo["package"]["version"] == "0.4.1", "version")
+    need(manifest["version"] == cargo["package"]["version"] == "0.6.0", "version")
     need(not manifest["permissions"] and not manifest["permissionReasons"], "no permissions")
     need(not manifest["handlesUriSchemes"] and not manifest["deepLinks"], "no URI handlers")
     need(not manifest["testedOn"]["widths"] and not manifest["testedOn"]["inputModes"], "unqualified device status")

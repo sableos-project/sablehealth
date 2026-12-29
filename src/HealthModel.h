@@ -19,6 +19,7 @@ class HealthModel : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_SINGLETON
+    Q_PROPERTY(int stepGoal READ stepGoal WRITE setStepGoal NOTIFY preferencesChanged)
     Q_PROPERTY(QString appearance READ appearance WRITE setAppearance NOTIFY preferencesChanged)
     Q_PROPERTY(QVariantList dashboardStyles READ dashboardStyles NOTIFY preferencesChanged)
     Q_PROPERTY(QString preferencesStatus READ preferencesStatus NOTIFY preferencesChanged)
@@ -53,6 +54,10 @@ public:
     ~HealthModel() override;
     HealthModel(NativeAccount *account, Reader reader, QObject *parent = nullptr);
     static void seedSession(GoogleHealth::Summary summary);
+    int stepGoal() const { return m_preferences.stepGoal; }
+    void setStepGoal(int goal);
+    Q_INVOKABLE double stepProgress() const;
+    Q_INVOKABLE QVariantMap sleepTimeline(int session = -1) const;
     QString appearance() const { return m_preferences.appearance; }
     void setAppearance(const QString &appearance);
     QVariantList dashboardStyles() const { return m_preferences.styles; }

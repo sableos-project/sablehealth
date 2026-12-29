@@ -1,10 +1,10 @@
 # Sable Health Native
 
-Version 0.4.1 — live Google Health, remembered sign-in and focused metric displays. Independent Rust/Qt/QML app; no OS or Android repository changes. PR #2's owner-observed Google integration is retained. The reboot investigation is parked at the owner's request; no reboot fix or phone stability claim is made. Exact-head CI and physical review remain separate.
+Version 0.6.0 SH-N3 — Android-informed UI, reported sleep chronology and automated native QA. Independent Rust/Qt/QML app; no OS or Android repository changes. PR #3 is merged; SH-N3 is a new candidate and has independent gates. The reboot investigation is parked at the owner's request; no reboot fix or phone stability claim is made. Exact-head CI and physical review remain separate.
 
 ## Connect once, then reopen
 
-Open Sable Health and choose Connect Google Health. If the existing Desktop client file is staged under Documents/SableHealth/google-health-desktop.json it is reused; otherwise Sources provides the existing inline client-file setup. Approve the same three read-only scopes once in the system browser. No embedded login, new account, wearable pairing or second bridge is required.
+Open Sable Health → Sources → Connect Google Health. If the existing Desktop client file is staged under Documents/SableHealth/google-health-desktop.json it is reused; otherwise Sources provides the existing inline client-file setup. Approve the same three read-only scopes once in the system browser. No embedded login, new account, wearable pairing or second bridge is required.
 
 The verified refresh credential is kept in the system Secret Service keyring. Reopening the app silently obtains a fresh access token, rechecks the linked Google Health profile and loads live records. Access tokens renew before expiry while the app is open. The browser is opened only by an explicit Connect action. Locked/unavailable keyrings and temporary network failures offer Retry connection without browser approval. There is no plaintext credential fallback. The developer --check-keyring command reports fixed availability only, without reading a credential.
 
@@ -14,7 +14,7 @@ Disconnect clears current readings and disables automatic reconnection before re
 
 ## Live displays
 
-Demo mode and compiled synthetic measurements are removed from the product. Tests use separate synthetic fixtures. Today/Yesterday and Sync now are available on the five main pages. The dashboard keeps the accepted four-slot layout; Steps Visual uses actual seven-day observations, with no invented goal. Sleep stages use distinct awake/light/deep/REM colours and reported proportions, explicitly not a chronology. Native keyboard focus, popup-first Back, both themes, saved layouts, provider origins, individual sleep records and bounded 7/30/90-day history remain.
+The product remains live-only. Tests use separate synthetic fixtures. Connect, Sync now and Disconnect (with confirmation) reside in Sources. Pull down at the top of Dashboard, Sleep, Move, Vitals, Trends or History; R uses the same guarded refresh. Today/Yesterday are viewing choices, not extra sync controls. The dashboard keeps the four-slot layout with per-widget Graph/Text. Steps Graph uses actual daily steps and an optional goal (No goal by default). Sleep Graph uses provider-reported ordered stage periods; totals-only responses are explicitly not chronology. Full Sleep exposes Timeline, Donut, Stacked and Text, with a period journal and separate record choices. History remains outside Dashboard.
 
 Missing readings stay missing. Source labels are Google's reported upload origins, not independently verified wearable identity. Unsupported scores are not fabricated. The manual heart-rate illustration has been removed from the live activity page. US units remain the default. No personal values, credentials, screenshots or provider names belong in public diagnostics.
 
@@ -25,18 +25,18 @@ Run bash tools/preflight.sh with the dependencies in .github/workflows/quality.y
 ## Where builds happen
 GitHub Actions on Ubuntu 24.04 builds and tests the independent Linux x86_64 executable. The workflow stages a development bundle; it is not an ARM64 phone package. Local Linux can run the same CMake/preflight commands. A macOS Qt/Rust developer build is possible from this source but is not qualified by the Linux CI results.
 
-On ai-g732, `python3 tools/docker_build.py --output /srv/sable-build/sablehealth --build` cross-builds an ARM64 Alpine/musl development bundle using the existing SableOS-native SDK. The default is the owner's immutable `sable-q25-shell` image ID. The command needs a clean Git checkout, writes a fresh output directory and records the source/image/toolchain identities. Without `--build`, it only inspects and prints the plan. See [Docker build instructions](packaging/README.md) for the exact setup and receipts.
+On ai-g732, `python3 tools/docker_build.py --image sha256:3385d8929e2a322ba03226f9a385625f83526b764e6ee63cfcc586b033ab3174 --output /srv/sable-build/sablehealth --build` cross-builds an ARM64 Alpine/musl development bundle using the existing SableOS-native SDK. Use the owner-validated immutable SDK ID above. The command needs a clean Git checkout, writes a fresh output directory and records the source/image/toolchain identities. Without `--build`, it only inspects and prints the plan. See [Docker build instructions](packaging/README.md) for the exact setup and receipts.
 
 The independent app build does not invoke the Q25 OS builder or Titan 2 modem/system/image/update commands. SableOS-native launcher, permissions, signing, installation and rollback remain a separate 1.0 integration review. Target compilation does not establish runtime acceptance on Q25, Titan 2 or Pixel 7.
 
-[Architecture](docs/ARCHITECTURE.md) · [SH-N1 delivery and acceptance](docs/SH_N1.md) · [Security](SECURITY.md) · [Design](docs/DESIGN_CONTRACT.md)
+[SH-N3 scope and QA](docs/SH_N3.md) · [Architecture](docs/ARCHITECTURE.md) · [SH-N1 delivery and acceptance](docs/SH_N1.md) · [Security](SECURITY.md) · [Design](docs/DESIGN_CONTRACT.md)
 
 The historical Android repositories and SableOS-native remain separate. Owner alone merges and installs. Apache-2.0.
 
 ## History and layout
 Trends → Explore history opens 7/30/90-day browsing for thirteen verified provider mappings. Previous day, Next day and Today change the window end date, up to 365 days back. Sleep uses the wake date; SpO₂ retains its provider UTC date. Select a point by touch or focused Left/Right/Home/End to read its date, value and availability. Missing days break the line; a real zero remains a reading. Multiple temperature variations stay text with no invented graph value. The two familiar seven-day overview graphs remain in Trends.
 
-Settings offers four distinct dashboard widgets, Up/Down ordering, supported Text/Visual styles, Save/Cancel/Defaults and Help. Theme and saved layout survive restart in a private non-health preferences file. Dates, records and origins are not saved offline. Google refresh credentials live only in the system keyring. Visual sleep uses reported disjoint stage totals, not stage chronology. The Steps Visual card plots actual seven-day readings without a guessed goal. Unsupported metrics show availability rather than a derived score.
+Settings offers four distinct dashboard widgets, Up/Down ordering, supported Graph/Text styles, Save/Cancel/Defaults, Methods & Sources, Help and an optional daily step goal. Theme, goal and saved layout survive restart in a private non-health preferences file. Dates, records and origins are not saved offline. Google refresh credentials live only in the system keyring. Sleep chronology is shown only when Google supplies valid individual intervals. Steps Graph never guesses a target or invents hourly data. Unsupported metrics show availability rather than a derived score.
 
 Tab/Shift+Tab traverses controls; Space and Return/Enter activate them. Back/XF86Back, Alt+Left and Escape close a focused dropdown first. History returns to Trends; Help returns to its unsaved Settings draft. Primary pages return to Dashboard. At Dashboard the shell controls its root behavior.
 

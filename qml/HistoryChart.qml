@@ -6,6 +6,7 @@ import Sable.Health
 
 Rectangle {
     id: chart
+    property bool showGraph: true
     required property int series
     required property color accent
     required property color surface
@@ -41,7 +42,7 @@ Rectangle {
         }
         Canvas {
             id: plot
-            visible: chart.samples.length === 7
+            visible: chart.showGraph && chart.samples.length === 7
             width: body.width
             height: 80
             Accessible.role: Accessible.Graphic

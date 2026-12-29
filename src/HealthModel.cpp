@@ -29,6 +29,7 @@ void retainPrevious(const GoogleHealth::Summary &previous, GoogleHealth::Summary
         it.value() = retained;
         if (it.key() == 2) {
             next.stageTotals = previous.stageTotals;
+            next.primaryTimeline = previous.primaryTimeline;
             for (const auto id : {3, 10})
                 if (previous.descriptions.contains(id))
                     next.descriptions.insert(id, previous.descriptions.value(id));
@@ -240,6 +241,7 @@ QString HealthModel::sessionStatus() const {
         return QStringLiteral("Not connected · No health records");
     return QStringLiteral("Google Health · all sources · %1").arg(m_summary.date.toString(Qt::ISODate))
         + (m_syncSummary.isEmpty() ? QString{} : QStringLiteral(" · ") + m_syncSummary)
+        + (m_summary.fetchedAt.isValid() ? QStringLiteral(" · Fetched %1").arg(m_summary.fetchedAt.toLocalTime().toString("HH:mm")) : QString{})
         + (m_summary.sourceState == GoogleHealth::SourceState::Partial ? QStringLiteral(" · Origins partial") : QString{})
         + (m_query.enabled && (m_summary.range.issue != GoogleHealth::Issue::None || m_summary.range.partial)
             ? QStringLiteral(" · History partial") : QString{});
@@ -376,6 +378,56 @@ QVariantList HealthModel::history(int series) const {
     QVariantList result;
     for (const auto value : m_summary.history.value(series)) result.append(value);
     return result;
+}
+
+void HealthModel::setStepGoal(int goal) {
+    auto state = m_preferences;
+    state.stepGoal = goal;
+    commitPreferences(state);
+}
+
+double HealthModel::stepProgress() const {
+    const auto steps = m_summary.metrics.value(0);
+    return sessionActive() && steps.status == GoogleHealth::Status::Available && stepGoal() > 0
+        ? double(steps.value) / stepGoal() : -1.0;
+}
+
+QVariantMap HealthModel::sleepTimeline(int session) const {
+    if (!sessionActive() || session < -1 || session >= m_summary.sleepRecords.size()) return {};
+    const auto timeline = session == -1 ? m_summary.primaryTimeline : m_summary.sleepRecords.at(session).timeline;
+    if (timeline.duration <= 0 || timeline.periods.isEmpty()) return {};
+    const auto stageName = [](const QString &type) {
+        if (type == "AWAKE") return QStringLiteral("Awake");
+        if (type == "LIGHT") return QStringLiteral("Light");
+        if (type == "DEEP") return QStringLiteral("Deep");
+        if (type == "REM") return QStringLiteral("REM");
+        if (type == "ASLEEP") return QStringLiteral("Asleep (unspecified)");
+        if (type == "RESTLESS") return QStringLiteral("Restless");
+        return QStringLiteral("Unclassified");
+    };
+    const auto durationText = [](qint64 milliseconds) {
+        const auto seconds = milliseconds / 1000;
+        return QStringLiteral("%1h %2m %3s").arg(seconds / 3600).arg(seconds / 60 % 60).arg(seconds % 60);
+    };
+    QVariantList periods, totals;
+    QMap<QString, qint64> durations;
+    qint64 covered = 0;
+    for (const auto &period : timeline.periods) {
+        periods.append(QVariantMap{{"type", period.type}, {"label", stageName(period.type)},
+            {"offset", double(period.offset) / timeline.duration}, {"fraction", double(period.duration) / timeline.duration},
+            {"start", period.start}, {"end", period.end}, {"duration", durationText(period.duration)}});
+        durations[period.type] += period.duration;
+        covered += period.duration;
+    }
+    if (covered < timeline.duration) durations["GAP"] = timeline.duration - covered;
+    for (const auto &type : QStringList{"AWAKE", "LIGHT", "DEEP", "REM", "ASLEEP", "RESTLESS", "UNKNOWN", "GAP"}) {
+        const auto duration = durations.value(type);
+        if (duration > 0)
+            totals.append(QVariantMap{{"type", type}, {"label", type == "GAP" ? QStringLiteral("Not reported") : stageName(type)},
+                {"duration", durationText(duration)}, {"fraction", double(duration) / timeline.duration}});
+    }
+    return {{"periods", periods}, {"totals", totals}, {"start", timeline.start}, {"end", timeline.end},
+        {"stale", session == -1 && m_summary.metrics.value(2).stale}, {"gap", covered < timeline.duration}};
 }
 
 QVariantList HealthModel::sleepSegments() const {
