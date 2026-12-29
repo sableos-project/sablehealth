@@ -115,6 +115,7 @@ private:
     QString m_preferencesStatus;
     GoogleHealth::HistoryQuery m_query;
     bool m_reading = false;
+    bool m_retriedAccess = false;
     QVariantList m_widgets;
     GoogleHealth::Summary m_summary;
     NativeAccount *m_account;

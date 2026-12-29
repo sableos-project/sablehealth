@@ -166,8 +166,7 @@ private slots:
         QVERIFY(model.metric(4).value("detail").toString().contains("incomplete"));
         QVERIFY(model.metric(5).value("detail").toString().contains("Access"));
         QVERIFY(model.metric(6).value("detail").toString().contains("No record"));
-        QCOMPARE(model.metric(0).value("value").toString(), QStringLiteral("7,420"));
-        QCOMPARE(model.metric(0).value("value").toString(), QString::fromUtf8("—"));
+        QCOMPARE(model.metric(0, false).value("value").toString(), QString::fromUtf8("—"));
         QSignalSpy changed(&model, &HealthModel::sessionChanged);
         model.clearSession();
         model.clearSession();
@@ -560,6 +559,25 @@ private slots:
         summary.metrics[2].origin.clear();
         HealthModel::seedSession(summary); HealthModel unknown;
         QVERIFY(unknown.metric(3).value("detail").toString().contains("origin not reported"));
+    }
+
+    void expiredAccessRenewsOnceWithoutBrowser() {
+        Manager manager; QUrl auth; int browsers = 0; std::atomic_int reads{0};
+        TestAccount account(&manager, [&](const QUrl &url) { auth = url; ++browsers; return true; });
+        HealthModel model(&account, [&](QDate date, const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
+            const auto attempt = ++reads;
+            GoogleHealth::Summary summary{date, {}};
+            if (attempt == 1) summary.metrics[0] = {GoogleHealth::Status::Denied, -1, false, GoogleHealth::Issue::Http, 401};
+            else summary.metrics[0] = {GoogleHealth::Status::Available, 10};
+            return summary;
+        });
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
+        model.connectGoogle(QUrl::fromLocalFile(client.fileName())); QTRY_VERIFY(auth.isValid());
+        callback(auth, "code=synthetic"); QTRY_VERIFY(model.sessionActive() && !model.busy());
+        QCOMPARE(reads.load(), 2); QCOMPARE(browsers, 1); QCOMPARE(manager.calls, 2);
+        QCOMPARE(model.metric(0).value("value").toString(), QStringLiteral("10"));
+        QVERIFY(account.remembered());
     }
 
     void selectedWidgetsAndLiveOnlyData() {

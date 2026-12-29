@@ -115,13 +115,22 @@ HealthModel::HealthModel(NativeAccount *account, Reader reader, QObject *parent)
             auto next = m_reader.result();
             for (const auto &metric : next.metrics) {
                 if (metric.status == GoogleHealth::Status::Denied) {
-                    clearSession();
+                    if (metric.httpStatus == 401 && m_account->remembered() && !m_retriedAccess) {
+                        m_retriedAccess = true;
+                        ++m_generation; m_cancel->store(true); m_summary = {}; m_syncSummary.clear();
+                        m_account->refreshAccess();
+                        emit sessionChanged();
+                        return;
+                    }
                     m_status = QStringLiteral("Access changed · Connect again");
+                    m_account->disconnectAccount(m_status);
+                    m_summary = {};
                     emit sessionChanged();
                     return;
                 }
                 next.incomplete = next.incomplete || metric.status == GoogleHealth::Status::Held;
             }
+            m_retriedAccess = false;
             retainPrevious(m_summary, next);
             m_syncSummary = next.incomplete ? QStringLiteral("Partial sync · %1s").arg(next.elapsedMs / 1000)
                                            : QStringLiteral("Synced · %1s").arg(next.elapsedMs / 1000);
@@ -142,6 +151,7 @@ bool HealthModel::busy() const { return m_reading || m_account->pending(); }
 bool HealthModel::connected() const { return m_account->connected(); }
 
 void HealthModel::connectGoogle(const QUrl &file) {
+    m_retriedAccess = false;
     clearSession();
     m_account->authorize(file);
 }

@@ -22,9 +22,10 @@ public:
                   std::shared_ptr<CredentialStore> store = {});
     ~NativeAccount() override;
     void authorize(const QUrl &clientFile);
-    void disconnectAccount();
+    void disconnectAccount(const QString &reason = {});
     void endSession();
     void restore();
+    void refreshAccess();
     bool remembered() const { return m_remembered; }
     QByteArray token() const;
     bool connected() const;

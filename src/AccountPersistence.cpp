@@ -47,16 +47,16 @@ bool NativeAccount::loadCredentials(const QByteArray &bytes) {
     return clientValid(m_client, m_secret) && GoogleHealth::validToken(m_refresh);
 }
 
-void NativeAccount::disconnectAccount() {
+void NativeAccount::disconnectAccount(const QString &reason) {
     endSession();
     m_remembered = false;
-    storeCall([](CredentialStore &store) { return store.remove(); }, [this](CredentialStore::Result result) {
+    storeCall([](CredentialStore &store) { return store.remove(); }, [this, reason](CredentialStore::Result result) {
         const auto message = result.status == CredentialStore::Status::Ready
             ? QStringLiteral("Disconnected · Saved Google connection removed")
             : result.status == CredentialStore::Status::CleanupPending
             ? QStringLiteral("Disconnected · Automatic connection disabled · Keyring cleanup pending")
             : QStringLiteral("Disconnected for this session · Saved connection could not be removed; retry Disconnect");
-        emit stateChanged(message);
+        emit stateChanged(reason.isEmpty() ? message : reason + QStringLiteral(" · ") + message);
     });
 }
 
@@ -78,8 +78,9 @@ void NativeAccount::restore() {
         }
         if (!loadCredentials(result.value)) {
             m_remembered = false;
-            disconnectAccount();
-            emit stateChanged(QStringLiteral("Saved connection invalid · Connect Google Health again"));
+            const auto reason = QStringLiteral("Saved connection invalid · Connect Google Health again");
+            disconnectAccount(reason);
+            emit stateChanged(reason);
             return;
         }
         m_needsSave = false;
@@ -106,12 +107,19 @@ void NativeAccount::renew() {
     readReply(m_network->post(request, encoded.toUtf8()), [this](QNetworkReply *reply, const QByteArray &body) { acceptResponse(reply, body); });
 }
 
+void NativeAccount::refreshAccess() {
+    if (pending()) return;
+    if (m_refresh.isEmpty()) restore();
+    else renew();
+}
+
 void NativeAccount::acceptResponse(QNetworkReply *response, const QByteArray &body) {
     const auto row = QJsonDocument::fromJson(body).object();
     const auto status = response->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (m_refreshing && (row.value("error").toString() == "invalid_grant" || status == 401 || status == 403)) {
-        disconnectAccount();
-        emit stateChanged(QStringLiteral("Google access expired or was revoked · Connect Google Health again"));
+        const auto reason = QStringLiteral("Google access expired or was revoked · Connect Google Health again");
+        disconnectAccount(reason);
+        emit stateChanged(reason);
         return;
     }
     const auto failure = responseMessage(response, body);
