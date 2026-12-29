@@ -14,8 +14,11 @@ struct Pending {
     Issue issue = Issue::None;
 };
 Response completed(QNetworkReply *reply, Pending &pending) {
-    pending.body += reply->readAll();
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (reply->isReadable())
+        pending.body += reply->readAll();
+    else if (status == 200 && reply->error() == QNetworkReply::NoError && pending.issue == Issue::None)
+        pending.issue = Issue::Network;
     if (pending.body.size() > MaxBody)
         pending.issue = Issue::InvalidResponse;
     if (pending.issue != Issue::None)
@@ -94,6 +97,7 @@ private:
             reply->abort();
         });
         QObject::connect(reply, &QNetworkReply::readyRead, &loop, [reply, state] {
+            if (!reply->isReadable()) return;
             state->body += reply->readAll();
             if (state->body.size() > MaxBody) {
                 state->issue = Issue::InvalidResponse;

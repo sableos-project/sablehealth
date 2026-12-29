@@ -1,5 +1,7 @@
 # Build, test and acceptance
 
+Device acceptance HOLD: owner-reported full reboot remains unresolved; do not relaunch the preview pending incident review. The closed-reply warning correction requires separate exact-head host qualification.
+
 Current candidate: SH-N2 (0.4.0), documented in [SH_N2.md](SH_N2.md). The SH-N1/SH-N1.1 paragraphs below are historical review procedures; PR #2 is merged with owner Titan 2 acceptance. N2 must pass its own exact-head checks and temporary preview review. No older pending-state paragraph transfers or cancels an observed acceptance.
 
 Ubuntu 24.04 host (Qt 6.4+); install packages named in .github/workflows/quality.yml. Use the pinned Rust toolchain from repository root. The app itself has no third-party Rust dependencies. Build and test in a fresh working copy; no physical-device commands.

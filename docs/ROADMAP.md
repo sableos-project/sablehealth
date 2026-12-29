@@ -16,6 +16,8 @@ Sibling repositories unchanged; do not reopen prior Android M8-G technical accep
 ## Current delivery state
 SH-N1.1 (0.2.1) merged through PR #2, head `102b3eed64de0736ffb6390990462e1290838d6e`, main merge `d60323eaffa19e80151b01d1f1399563c26d2248`. Hosted native/security checks passed. Owner Titan 2 acceptance includes successful Google connection and populated views, separate sleep/origin records, Sync now twice, Today → Yesterday → Today, Demo hiding origins, and Disconnect clearing live values/origins. This is owner runtime evidence, not a binary attestation, provider completeness guarantee or other-device qualification.
 
-SH-N2 (0.4.0) is the next candidate: bounded 7/30/90-day history, saved non-health dashboard/theme choices, supported visual styles, ordering, Help and explicit provider availability. [SH-N2 scope and acceptance](SH_N2.md) defines its independent gates. Pixel-identical Android art, OS-shared controls, background sync, encrypted health storage, analytics and multi-phone qualification are not implied by this candidate.
+SH-N2 (0.4.0) device acceptance is on HOLD after an owner-reported full reboot; the cause remains unresolved. A separately qualified closed-reply read correction does not establish reboot recovery. Do not advance to SH-N3 or resume preview acceptance before incident review.
+
+SH-N2 candidate scope: bounded 7/30/90-day history, saved non-health dashboard/theme choices, supported visual styles, ordering, Help and explicit provider availability. [SH-N2 scope and acceptance](SH_N2.md) defines its independent gates. Pixel-identical Android art, OS-shared controls, background sync, encrypted health storage, analytics and multi-phone qualification are not implied by this candidate.
 
 SH-N3 remains next after SH-N2 acceptance: encrypted offline health storage and recovery require a separate design and security review. No new health persistence is included here.

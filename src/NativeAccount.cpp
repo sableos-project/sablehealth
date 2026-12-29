@@ -299,16 +299,20 @@ void NativeAccount::readReply(QNetworkReply *reply,
     auto body = std::make_shared<QByteArray>();
     const auto generation = m_generation;
     connect(reply, &QNetworkReply::readyRead, this, [reply, body] {
+        if (!reply->isReadable()) return;
         body->append(reply->readAll());
         if (body->size() > 16384)
             reply->abort();
     });
     connect(reply, &QNetworkReply::finished, this, [this, reply, body, generation, complete = std::move(complete)] {
         reply->deleteLater();
-        body->append(reply->readAll());
+        if (reply->isReadable()) body->append(reply->readAll());
         if (generation == m_generation) {
             if (body->size() > 16384)
                 fail(QStringLiteral("Google response exceeded the safe limit"));
+            else if (!reply->isReadable() && reply->error() == QNetworkReply::NoError
+                     && reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200)
+                fail(QStringLiteral("Google response closed before completion · Connect again"));
             else
                 complete(reply, *body);
         }

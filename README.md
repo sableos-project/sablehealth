@@ -2,6 +2,8 @@
 
 Version 0.4.0 — SH-N2 history and familiar interaction candidate. See [SH-N2](docs/SH_N2.md) for scope, bounds and new-head acceptance. SH-N1.1 was merged in PR #2 after owner Titan 2 acceptance; [SH-N1.1](docs/SH_N11.md) and [SH-N1](docs/SH_N1.md) retain the implementation history. New source requires its own build and acceptance.
 
+Device acceptance is on hold after an owner-reported full reboot during opening/page navigation. A closed-network-reply read defect is being corrected and qualified independently; it is not an established reboot cause. Keep the native preview closed pending incident review.
+
 Independent Rust/Qt/QML viewer for Google Health v4. Native account controls load read-only activity, sleep and vital summaries for the selected record date (Today by default). The twenty-widget catalog includes explicit unavailable states where no verified provider field exists. Synthetic Demo data is opt-in and never fills missing live fields.
 
 ## Build

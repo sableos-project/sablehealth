@@ -14,6 +14,13 @@ Google limits heart-rate/active-minutes/total-calories rollups to 14 days per re
 
 Primary references: [dailyRollUp](https://developers.google.com/health/reference/rest/v4/users.dataTypes.dataPoints/dailyRollUp), [reconcile](https://developers.google.com/health/reference/rest/v4/users.dataTypes.dataPoints/reconcile), [filters](https://developers.google.com/health/filters). Legacy interaction reference remains pinned in DESIGN_CONTRACT.md. Sibling/OS repositories are unchanged.
 
+## Device acceptance hold and reply-lifecycle correction
+The owner reported a full device reboot during opening/page navigation after the prior N2 handoff. The bounded previous-kernel summary found no matching OOM/panic/watchdog/thermal/GPU signature, and the displayed crash archive directories predated the event. This is absence within the checked evidence, not exclusion of those causes. Exact reboot cause remains unresolved; keep the preview closed and PR draft. Do not infer phone stability from host CI.
+
+The preview terminal also showed repeated QIODevice closed-reply reads. Completion handlers previously called readAll unconditionally after abort. Qt documents that finished is emitted after abort and the reply may then be closed. The correction checks readability before draining in both data and account paths. A closed successful-looking reply is held as a network failure, never accepted as a valid empty result or used to promote credentials. Byte limits, HTTP denial, deadlines, cancellation, linked-profile verification and scope policy remain intact. No warning suppression or OS change is used.
+
+Regressions use real local HTTP replies for timeout/cancellation/oversize, plus closed reply/account seams. Device-not-open warnings fail the tests. The account harness now closes aborted devices, matching the real lifecycle. References: [Qt QNetworkReply finished/abort](https://doc.qt.io/qt-6/qnetworkreply.html), [QIODevice readability](https://doc.qt.io/qt-6/qiodevice.html#isReadable). These tests can qualify the app warning correction, not the full device reboot.
+
 ## Qualification and owner review
 Run tools/preflight.sh and the unchanged native/security/Sonar workflow. Added History tests cover chunk/page/record/byte budgets, dates, gaps, real zero, duplicate records, own temperature baselines, denial/cancellation/deadline behavior, private atomic preference validation and corrupt-file handling. Model/UI tests cover restart persistence, no health/Demo/date persistence, supported styles, keyboard/popup-first Back, draft ordering and 7/30/90 controls across three logical sizes and both themes. Host images use synthetic data only. Supplemental PySide QML checks are wiring evidence, not production C++ or phone qualification.
 
