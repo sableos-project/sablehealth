@@ -77,7 +77,8 @@ HistoryRange read(QDate end, const HistoryQuery &query, const Fetch &fetch) {
     for (const auto &plan : input) {
         bool firstPage = true;
         const auto limitedFetch = [&](const Request &next) {
-            if (!firstPage && ++extraPages > 8 - input.size()) return Response{0, {}, Issue::Incomplete};
+            if (!firstPage) ++extraPages;
+            if (extraPages > 8 - input.size()) return Response{0, {}, Issue::Incomplete};
             firstPage = false;
             return fetch(next);
         };
