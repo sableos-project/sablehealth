@@ -33,6 +33,14 @@ class UiTest final : public QObject {
     HealthModel *m_model = nullptr;
     QStringList m_qmlWarnings;
 
+    // Wayland activation is compositor-controlled. Only the programmatic
+    // visual route may use exposure instead of focus; input tests still need focus.
+    static bool physicalVisualRoute() {
+        return qEnvironmentVariableIsSet("SABLEHEALTH_PHYSICAL_ROUTE")
+            && QGuiApplication::platformName() == QStringLiteral("wayland")
+            && QByteArray(QTest::currentTestFunction()) == QByteArrayLiteral("deviceVisualRoutes");
+    }
+
     bool load(GoogleHealth::Summary summary = {}) {
         m_engine.reset();
         HealthModel::seedSession(std::move(summary));
@@ -49,7 +57,7 @@ class UiTest final : public QObject {
         m_health = m_window->findChild<QObject *>("healthApp");
         m_model = m_engine->singletonInstance<HealthModel *>(qmlTypeId("Sable.Health", 1, 0, "HealthModel"));
         m_window->resize(549, 549);
-        m_window->requestActivate();
+        if (!physicalVisualRoute()) m_window->requestActivate();
         return m_health && m_model;
     }
 
@@ -90,10 +98,36 @@ class UiTest final : public QObject {
         return value.canConvert<QJSValue>() ? value.value<QJSValue>().toVariant().toList() : value.toList();
     }
 
+    bool revealEvidenceItem(QQuickItem *target) {
+        auto scroll = item("pageScroll");
+        if (!scroll || !target || !target->isVisible()) return false;
+        QTest::qWait(30); // Allow the page layout to settle.
+        const double offset = target->mapToItem(scroll, QPointF()).y()
+            + scroll->property("contentY").toDouble();
+        const double limit = qMax(0.0, scroll->property("contentHeight").toDouble() - scroll->height());
+        if (!scroll->setProperty("contentY", qBound(0.0, offset, limit))) return false;
+        return QTest::qWaitFor([scroll, target] {
+            const auto y = target->mapToItem(scroll, QPointF()).y();
+            return y >= -1 && y < scroll->height() && target->isVisible();
+        }, 2000);
+    }
+
+    static bool nonUniformFrame(const QImage &frame) {
+        if (frame.isNull()) return false;
+        const auto first = frame.pixel(0, 0);
+        for (int y = 0; y < frame.height(); y += qMax(1, frame.height() / 32))
+            for (int x = 0; x < frame.width(); x += qMax(1, frame.width() / 32))
+                if (frame.pixel(x, y) != first) return true;
+        return false;
+    }
+
     bool snapshot(const QString &name) {
         const auto folder = qEnvironmentVariable("SABLEHEALTH_UI_EVIDENCE");
+        const bool physical = physicalVisualRoute();
         if (folder.isEmpty())
-            return true;
+            return !physical;
+        if (physical && !QTest::qWaitFor([this] { return m_window->isExposed(); }, 10000))
+            return false;
         if (!QTest::qWaitFor([this] {
             return m_health->property("width").toInt() == m_window->width()
                 && m_health->property("height").toInt() == m_window->height();
@@ -104,8 +138,9 @@ class UiTest final : public QObject {
         QImage previous;
         for (int attempt = 0; attempt < 20; ++attempt) {
             const auto frame = m_window->grabWindow();
-            if (!frame.isNull() && frame == previous)
-                return QDir().mkpath(folder) && frame.save(folder + '/' + name + ".png");
+            if (!frame.isNull() && frame == previous && (!physical || nonUniformFrame(frame)))
+                return (!physical || m_window->isExposed()) && QDir().mkpath(folder)
+                    && frame.save(folder + '/' + name + ".png");
             previous = frame;
             m_window->requestUpdate();
             QTest::qWait(40);
@@ -118,10 +153,14 @@ private slots:
         m_qmlWarnings.clear();
         QFile::remove(Preferences::path());
         QVERIFY(load());
-        QTRY_VERIFY(m_window->isActive());
-        if (!qEnvironmentVariableIsSet("SABLEHEALTH_PHYSICAL_ROUTE"))
+        if (physicalVisualRoute()) {
+            QTRY_VERIFY_WITH_TIMEOUT(m_window->isExposed(), 10000);
+            QTRY_VERIFY(m_health->property("width").toDouble() >= 240.0);
+            QTRY_VERIFY(m_health->property("height").toDouble() >= 240.0);
+        } else {
+            QTRY_VERIFY(m_window->isActive());
             QTRY_COMPARE(m_health->property("width").toDouble(), 549.0);
-        else QTRY_VERIFY(m_health->property("width").toDouble() >= 240.0);
+        }
     }
 
     void cleanup() {
@@ -547,8 +586,15 @@ private slots:
                                 {"Synthetic other", "01:00 – 02:00", 60, false}};
         QVERIFY(load(records));
         m_model->setStepGoal(4000);
-        QTRY_VERIFY(item("stepsGoalRing") && item("stepsGoalRing")->isVisible());
-        QTRY_VERIFY(item("sleepChronologyStrip") && item("sleepChronologyStrip")->isVisible());
+        auto dashboard = item("dashboardCards"); QVERIFY(dashboard);
+        auto steps = findItem(dashboard, QStringLiteral("metricCard0")); QVERIFY(steps);
+        auto sleep = findItem(dashboard, QStringLiteral("metricCard3")); QVERIFY(sleep);
+        auto ring = findItem(steps, QStringLiteral("stepsGoalRing")); QVERIFY(ring);
+        auto strip = findItem(sleep, QStringLiteral("sleepChronologyStrip")); QVERIFY(strip);
+        QTRY_VERIFY(ring->isVisible());
+        QTRY_VERIFY(strip->isVisible());
+        if (auto otherStrip = findItem(steps, QStringLiteral("sleepChronologyStrip")))
+            QVERIFY(!otherStrip->isVisible());
         QVERIFY(!item("stepsSparkline"));
         QVERIFY(page("Sleep"));
         QTRY_VERIFY(item("sleepTransitionGraph") && item("sleepTransitionGraph")->isVisible());
@@ -557,6 +603,14 @@ private slots:
             auto button = item(mode); QVERIFY(button);
             button->forceActiveFocus(Qt::TabFocusReason); QTest::keyClick(m_window, Qt::Key_Return);
             QTRY_VERIFY(button->property("selected").toBool());
+            const QString modeName = QString::fromLatin1(mode);
+            const bool timeline = modeName == QStringLiteral("sleepChartTimeline");
+            const bool text = modeName == QStringLiteral("sleepTextMode");
+            auto lanes = item("sleepTransitionGraph"); QVERIFY(lanes);
+            auto distribution = item("sleepDistribution"); QVERIFY(distribution);
+            QTRY_COMPARE(lanes->isVisible(), timeline);
+            QTRY_COMPARE(distribution->isVisible(), !timeline && !text);
+            QVERIFY(revealEvidenceItem(text ? item("sleepPeriod0") : (timeline ? lanes : distribution)));
             QVERIFY(snapshot(QString("synthetic-") + mode));
         }
         QVERIFY(!item("sleepTransitionGraph")->isVisible());
@@ -598,20 +652,25 @@ private slots:
             QTRY_COMPARE(refreshCalls.load(), before + 1);
             QTRY_VERIFY(!m_model->busy());
         }
-        QVERIFY(page("Dashboard"));
-        auto scroll = item("pageScroll"); QVERIFY(scroll);
-        QTRY_VERIFY(scroll->property("atYBeginning").toBool());
-        const auto from = scroll->mapToScene(QPointF(scroll->width() / 2, 12)).toPoint();
-        const int distance = int(scroll->height()) - 24;
-        QVERIFY(distance > 100);
-        const auto before = refreshCalls.load();
-        QTest::mousePress(m_window, Qt::LeftButton, Qt::NoModifier, from);
-        for (int i = 1; i <= 8; ++i)
-            QTest::mouseMove(m_window, from + QPoint(0, distance * i / 8), 15);
-        QTRY_VERIFY(m_health->property("refreshArmed").toBool());
-        QTest::mouseRelease(m_window, Qt::LeftButton, Qt::NoModifier, from + QPoint(0, distance));
-        QTRY_COMPARE(refreshCalls.load(), before + 1);
-        QTRY_VERIFY(!m_model->busy());
+        for (const auto &name : {"Dashboard", "Sleep", "Move", "Vitals", "Trends", "History"}) {
+            QVERIFY(page(name));
+            auto scroll = item("pageScroll"); QVERIFY(scroll);
+            QTRY_VERIFY(!m_model->busy());
+            QTRY_VERIFY(scroll->property("atYBeginning").toBool());
+            QTRY_VERIFY(!scroll->property("moving").toBool());
+            const auto from = scroll->mapToScene(QPointF(scroll->width() / 2, 12)).toPoint();
+            const int distance = int(scroll->height()) - 24;
+            QVERIFY(distance > 100);
+            const auto before = refreshCalls.load();
+            QTest::mousePress(m_window, Qt::LeftButton, Qt::NoModifier, from);
+            for (int i = 1; i <= 8; ++i)
+                QTest::mouseMove(m_window, from + QPoint(0, distance * i / 8), 15);
+            QTRY_VERIFY(m_health->property("refreshArmed").toBool());
+            QTest::mouseRelease(m_window, Qt::LeftButton, Qt::NoModifier, from + QPoint(0, distance));
+            QTRY_COMPARE(refreshCalls.load(), before + 1);
+            QTRY_VERIFY(!m_model->busy());
+            QTRY_VERIFY(!scroll->property("moving").toBool());
+        }
         QVERIFY(page("Sources"));
         QVERIFY(!item("quickSync") && !item("historySync"));
         auto sync = item("syncNowButton"); QVERIFY(sync && sync->isVisible());
@@ -624,12 +683,27 @@ private slots:
         QTest::qWait(150);
         QCOMPARE(refreshCalls.load(), idle);
         auto disconnect = item("disconnectButton"); QVERIFY(disconnect && disconnect->isVisible());
-        disconnect->forceActiveFocus(); QTest::keyClick(m_window, Qt::Key_Return);
         auto dialog = m_window->findChild<QObject *>("disconnectDialog"); QVERIFY(dialog);
-        QTRY_VERIFY(dialog->property("visible").toBool());
-        QTest::keyClick(m_window, Qt::Key_Escape);
-        QTRY_VERIFY(!dialog->property("visible").toBool());
-        QVERIFY(m_model->connected());
+        auto message = qobject_cast<QQuickItem *>(dialog->property("contentItem").value<QObject *>());
+        QVERIFY(message);
+        for (const auto &size : {QSize(411, 411), QSize(549, 549), QSize(432, 960)}) {
+            m_window->resize(size);
+            QTRY_COMPARE(m_health->property("width").toInt(), size.width());
+            for (const auto &theme : {QStringLiteral("Light"), QStringLiteral("Dark")}) {
+                m_model->setAppearance(theme);
+                disconnect->forceActiveFocus(); QTest::keyClick(m_window, Qt::Key_Return);
+                QTRY_VERIFY(dialog->property("visible").toBool());
+                QTRY_VERIFY(message->width() > 0 && message->height() > 0);
+                QTRY_VERIFY(message->property("contentWidth").toDouble() <= message->width() + 1);
+                QTRY_VERIFY(message->property("contentHeight").toDouble() <= message->height() + 1);
+                QTRY_VERIFY(dialog->property("height").toDouble() <= m_window->height());
+                QVERIFY(snapshot(QStringLiteral("disconnect-%1x%2-%3")
+                    .arg(size.width()).arg(size.height()).arg(theme)));
+                QTest::keyClick(m_window, Qt::Key_Escape);
+                QTRY_VERIFY(!dialog->property("visible").toBool());
+                QVERIFY(m_model->connected());
+            }
+        }
         m_model->clearSession();
         QTRY_VERIFY(!m_model->sessionActive());
     }
@@ -637,16 +711,27 @@ private slots:
     // The same UI binary can route through every screen on the physical compositor.
     // No real account, keyring, health records or system-level screenshots are used.
     void deviceVisualRoutes() {
+        if (qEnvironmentVariableIsSet("SABLEHEALTH_PHYSICAL_ROUTE")) {
+            QVERIFY(physicalVisualRoute());
+            QVERIFY(!qEnvironmentVariable("SABLEHEALTH_UI_EVIDENCE").isEmpty());
+        }
         auto records = liveFixture();
         records.primaryTimeline = timelineFixture();
         records.sleepRecords = {{"Synthetic primary", "23:00 – 04:00", 240, true, records.primaryTimeline}};
         QVERIFY(load(records)); m_model->setStepGoal(4000);
+        if (physicalVisualRoute()) QTRY_VERIFY_WITH_TIMEOUT(m_window->isExposed(), 10000);
         for (const auto &theme : {"Light", "Dark"}) {
             m_model->setAppearance(theme);
             for (const auto &name : {"Dashboard", "Sleep", "Move", "Vitals", "Trends", "History", "Sources", "Settings", "Help", "Methods"}) {
                 QVERIFY(page(name));
                 QTRY_COMPARE(m_health->property("page").toString(), QString::fromLatin1(name));
                 QVERIFY(snapshot(QString("route-") + theme + '-' + name));
+                if (QString::fromLatin1(name) == QStringLiteral("Sleep")) {
+                    QVERIFY(revealEvidenceItem(item("sleepTransitionGraph")));
+                    QVERIFY(snapshot(QString("route-") + theme + "-Sleep-Timeline"));
+                    QVERIFY(revealEvidenceItem(item("sleepPeriod0")));
+                    QVERIFY(snapshot(QString("route-") + theme + "-Sleep-Periods"));
+                }
             }
         }
     }

@@ -176,9 +176,14 @@ Item {
         modal: true
         title: qsTr("Disconnect Google Health?")
         standardButtons: Dialog.Ok | Dialog.Cancel
-        Label {
-            width: disconnectDialog.availableWidth
+        // Dialog owns the content item's width. Measure the wrapped label
+        // directly rather than sizing a child through the default content item.
+        contentHeight: disconnectMessage.implicitHeight
+        contentItem: Label {
+            id: disconnectMessage
+            objectName: "disconnectMessage"
             text: qsTr("Forget this connection and clear displayed health records. A new approval may be required.")
+            textFormat: Text.PlainText
             wrapMode: Text.Wrap
             color: root.inkColor
         }
@@ -350,6 +355,7 @@ Item {
 
                 Flow {
                     id: dashboard
+                    objectName: "dashboardCards"
                     visible: root.page === "Dashboard"
                     width: pageBody.width
                     readonly property bool twoColumns: width >= 320 && heading.font.pixelSize <= 20
