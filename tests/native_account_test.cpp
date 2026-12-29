@@ -20,7 +20,7 @@ private slots:
     void closedRepliesCannotPromoteCredentials() {
         QFETCH(bool, identity); QFETCH(bool, beforeReady);
         Manager manager; manager.closeToken = !identity; manager.closeIdentity = identity; manager.closeBeforeReady = beforeReady;
-        QUrl url; NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        QUrl url; TestAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
         QSignalSpy state(&account, &NativeAccount::stateChanged), authorized(&account, &NativeAccount::authorized);
         QTemporaryFile client; QVERIFY(client.open());
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
@@ -29,6 +29,68 @@ private slots:
         QVERIFY(!account.connected() && account.token().isEmpty()); QCOMPARE(authorized.count(), 0);
         QCOMPARE(manager.identityCalls, identity ? 1 : 0);
         QVERIFY(state.last()[0].toString().contains("closed before completion"));
+    }
+
+    void rememberedConnectionSurvivesNewAccountWithoutBrowser() {
+        auto store = std::make_shared<MemoryStore>();
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
+        {
+            Manager manager; QUrl url;
+            TestAccount first(&manager, [&](const QUrl &value) { url = value; return true; }, store);
+            QSignalSpy authorized(&first, &NativeAccount::authorized);
+            first.authorize(QUrl::fromLocalFile(client.fileName()));
+            QCOMPARE(QUrlQuery(url).queryItemValue("access_type"), QStringLiteral("offline"));
+            callback(url, "code=synthetic"); QTRY_COMPARE(authorized.count(), 1);
+            QVERIFY(first.connected() && first.remembered());
+            QVERIFY(store->snapshot().contains("refresh_token"));
+            QVERIFY(!store->snapshot().contains("access_token"));
+        }
+        QVERIFY(!store->snapshot().isEmpty());
+        Manager manager; int browsers = 0;
+        TestAccount restored(&manager, [&](const QUrl &) { ++browsers; return false; }, store);
+        QSignalSpy authorized(&restored, &NativeAccount::authorized);
+        auto body = QJsonDocument::fromJson(tokenBody()).object(); body.remove("scope"); body.remove("refresh_token");
+        manager.body = QJsonDocument(body).toJson();
+        restored.restore(); QTRY_COMPARE(authorized.count(), 1);
+        QCOMPARE(browsers, 0); QVERIFY(restored.connected()); QCOMPARE(manager.identityCalls, 1);
+        QVERIFY(manager.lastForm.contains("grant_type=refresh_token"));
+        QVERIFY(!manager.lastForm.contains("code_verifier"));
+        restored.disconnectAccount(); QTRY_VERIFY(store->snapshot().isEmpty());
+        QVERIFY(!restored.connected() && !restored.remembered());
+        restored.restore(); QTRY_VERIFY(!restored.pending()); QCOMPARE(browsers, 0);
+    }
+
+    void savedConnectionFailuresNeverOpenBrowser_data() {
+        QTest::addColumn<QString>("mode");
+        for (const auto *mode : {"locked", "missing", "invalid", "network", "revoked", "wrong-scope", "rotation-save", "expired"}) QTest::newRow(mode) << QString::fromLatin1(mode);
+    }
+    void savedConnectionFailuresNeverOpenBrowser() {
+        QFETCH(QString, mode);
+        auto store = std::make_shared<MemoryStore>();
+        const auto record = QJsonDocument(QJsonObject{{"schema", 1}, {"client_id", "synthetic.apps.googleusercontent.com"},
+            {"client_secret", ""}, {"refresh_token", "synthetic.refresh"}, {"scope", NativeAccount::scopes().join(' ')}}).toJson();
+        store->save(mode == "invalid" ? QByteArray("invalid") : record);
+        if (mode == "locked") store->state = CredentialStore::Status::Locked;
+        if (mode == "missing") store->remove();
+        Manager manager; int browsers = 0;
+        TestAccount account(&manager, [&](const QUrl &) { ++browsers; return false; }, store);
+        QSignalSpy authorized(&account, &NativeAccount::authorized);
+        auto body = QJsonDocument::fromJson(tokenBody()).object();
+        if (mode == "network") manager.tokenError = QNetworkReply::TemporaryNetworkFailureError;
+        if (mode == "revoked") { manager.tokenStatus = 400; body = QJsonObject{{"error", "invalid_grant"}}; }
+        if (mode == "wrong-scope") body["scope"] = "writeonly";
+        if (mode == "expired") body["expires_in"] = 0;
+        if (mode == "rotation-save") { body["refresh_token"] = "synthetic.rotation"; store->state = CredentialStore::Status::Ready; }
+        manager.body = QJsonDocument(body).toJson();
+        if (mode == "rotation-save") {
+            manager.identityDelay = 150;
+            QTimer::singleShot(50, &account, [store] { store->state = CredentialStore::Status::Unavailable; });
+        }
+        account.restore(); QTRY_VERIFY(!account.pending());
+        QVERIFY(!account.connected()); QCOMPARE(authorized.count(), 0); QCOMPARE(browsers, 0);
+        if (mode == "revoked" || mode == "invalid") QTRY_VERIFY(store->snapshot().isEmpty());
+        if (mode == "network") { QVERIFY(account.remembered()); QVERIFY(!store->snapshot().isEmpty()); }
     }
 
     void policyAndFailures() {
@@ -46,7 +108,7 @@ private slots:
         wrong["token_type"] = "Bearer"; wrong["access_token"] = "bad\n";
         QVERIFY(NativeAccount::acceptedToken(QJsonDocument(wrong).toJson()).isEmpty());
         Manager manager;
-        NativeAccount account(&manager, [](const QUrl &) { return false; });
+        TestAccount account(&manager, [](const QUrl &) { return false; });
         QSignalSpy state(&account, &NativeAccount::stateChanged);
         account.authorize(QUrl("https://example.invalid/client"));
         QVERIFY(!account.connected());
@@ -72,7 +134,7 @@ private slots:
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}");
         client.flush();
         QUrl url;
-        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        TestAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
         QSignalSpy authorized(&account, &NativeAccount::authorized);
         account.authorize(QUrl::fromLocalFile(client.fileName()));
         QCOMPARE(url.scheme(), QStringLiteral("https"));
@@ -110,7 +172,7 @@ private slots:
         Manager manager;
         manager.identityDelay = 10000;
         QUrl url;
-        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        TestAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
         QTemporaryFile client;
         QVERIFY(client.open());
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}");
@@ -152,7 +214,7 @@ private slots:
         manager.identityStatus = status;
         manager.identity = body;
         QUrl url;
-        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        TestAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
         QTemporaryFile client;
         QVERIFY(client.open());
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}");
@@ -199,7 +261,7 @@ private slots:
         Manager manager; manager.identityStatus = status; manager.identity = body;
         manager.identityError = QNetworkReply::NetworkError(networkError);
         QUrl url;
-        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        TestAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
         QTemporaryFile client; QVERIFY(client.open());
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
         QSignalSpy state(&account, &NativeAccount::stateChanged);
@@ -216,7 +278,7 @@ private slots:
     void transientIdentityRetriesOnceWithoutNewConsent() {
         Manager manager; manager.identityStatuses = {503, 200};
         QUrl url;
-        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        TestAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
         QTemporaryFile client; QVERIFY(client.open());
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
         QSignalSpy state(&account, &NativeAccount::stateChanged);
@@ -234,7 +296,7 @@ private slots:
     void disconnectCancelsQueuedVerificationRetry() {
         Manager manager; manager.identityStatus = 503;
         QUrl url;
-        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        TestAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
         QTemporaryFile client; QVERIFY(client.open());
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
         QSignalSpy state(&account, &NativeAccount::stateChanged);
@@ -248,7 +310,7 @@ private slots:
     void retryAfterPreventsImmediateRetry() {
         Manager manager; manager.identityStatus = 503; manager.identityRetryAfter = "30";
         QUrl url;
-        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        TestAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
         QTemporaryFile client; QVERIFY(client.open());
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
         account.authorize(QUrl::fromLocalFile(client.fileName())); callback(url, "code=synthetic");
@@ -260,7 +322,7 @@ private slots:
     void tokenEndpointFailureIsSeparateAndNeverRetried() {
         Manager manager; manager.tokenStatus = 400; manager.body = "{\"error\":\"invalid_grant\",\"error_description\":\"synthetic-private-owner\"}";
         QUrl url;
-        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        TestAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
         QTemporaryFile client; QVERIFY(client.open());
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
         QSignalSpy state(&account, &NativeAccount::stateChanged);
@@ -294,7 +356,7 @@ private slots:
             manager.body = QJsonDocument(token).toJson();
         }
         QUrl url;
-        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        TestAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
         QTemporaryFile client;
         QVERIFY(client.open());
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}");
@@ -316,7 +378,7 @@ private slots:
     void identityUsesBoundedFreshHttpsRequests() {
         Manager manager; manager.identityStatuses = {503, 200};
         QUrl url;
-        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        TestAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
         QTemporaryFile client; QVERIFY(client.open());
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
         account.authorize(QUrl::fromLocalFile(client.fileName())); callback(url, "code=synthetic");
@@ -349,7 +411,7 @@ private slots:
         QFETCH(QByteArray, signal); QFETCH(QString, phase);
         Manager manager; manager.identityDelay = 10000;
         QUrl url;
-        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        TestAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
         QTemporaryFile client; QVERIFY(client.open());
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
         QSignalSpy state(&account, &NativeAccount::stateChanged);
@@ -376,7 +438,7 @@ private slots:
     void identityDeadlineRetryCanComplete() {
         Manager manager; manager.identityDelay = 10000;
         QUrl url;
-        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        TestAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
         QTemporaryFile client; QVERIFY(client.open());
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
         QSignalSpy authorized(&account, &NativeAccount::authorized);
@@ -396,7 +458,7 @@ private slots:
         auto body = QJsonDocument::fromJson(tokenBody()).object(); body["expires_in"] = 2;
         manager.body = QJsonDocument(body).toJson();
         QUrl url;
-        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        TestAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
         QTemporaryFile client; QVERIFY(client.open());
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
         account.authorize(QUrl::fromLocalFile(client.fileName())); callback(url, "code=synthetic");
@@ -421,7 +483,7 @@ private slots:
         auto body = QJsonDocument::fromJson(tokenBody()).object(); body["expires_in"] = 1;
         manager.body = QJsonDocument(body).toJson();
         QUrl url;
-        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        TestAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
         QTemporaryFile client; QVERIFY(client.open());
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
         QSignalSpy state(&account, &NativeAccount::stateChanged);
@@ -441,7 +503,7 @@ private slots:
         Manager manager; manager.identityDelay = 10000; manager.identityStatus = status;
         if (status == 503) manager.identityRetryAfter = "30";
         QUrl url;
-        NativeAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
+        TestAccount account(&manager, [&](const QUrl &value) { url = value; return true; });
         QTemporaryFile client; QVERIFY(client.open());
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
         QSignalSpy state(&account, &NativeAccount::stateChanged);

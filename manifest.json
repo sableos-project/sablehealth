@@ -3,7 +3,7 @@
   "id": "sablehealth",
   "name": "Sable Health",
   "description": "Read-only wellness viewer (SH-N2 independent preview)",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "entryPoint": "HealthApp.qml",
   "icon": "assets/icon.svg",
   "author": "SableOS",

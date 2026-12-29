@@ -1,5 +1,16 @@
 # Design contract — native migration
 
+## Current live-only contract (0.4.1)
+
+Owner direction removes Demo from product controls, properties and compiled measurements. Retain the five tabs, four saved dashboard slots, Sable palette, minimum 48-unit targets and popup-first Back. Main pages expose Today/Yesterday/Sync now directly. A disconnected dashboard gives one clear Connect or Retry action. An existing staged client avoids a repeat file-path step. One explicit browser approval obtains a refresh grant; later app starts restore through the system keyring without launching a browser. Google-required reauthorization is an explicit exception, never an automatic popup.
+
+The Steps Visual card uses real seven-day observations as compact bars, not a goal example. Sleep shows actual stage totals with separate awake/light/deep/REM colours, without invented chronology or scores. Existing source/partial/missing semantics remain. Test-only synthetic fixtures and screenshots are engineering inputs, not a product mode or an owner test request. The manual heart-rate illustration is removed from Move.
+
+## Historical N0–N2 rationale
+
+The historical Demo and session-only credential paragraphs below are superseded by the current live-only contract.
+
+
 Visual and interaction reference: [approved legacy contract](https://github.com/aimindseye/sablehealth/blob/6b8dac2d972c27ec8d9df4955b7ccd430f359f3b/docs/DESIGN_CONTRACT.md), [R5.1 dashboard](https://github.com/aimindseye/sablehealth/blob/6b8dac2d972c27ec8d9df4955b7ccd430f359f3b/docs/R51_DASHBOARD_ACCEPTANCE.md). Use Sable Blue light #1A6FA0 and dark #2E9BD6, background #F5F7F9 / #000000. Compact header, Sources and Settings, five tabs, four widgets in two hero/one wide/one compact order. Defaults Steps, Heart rate, Sleep stages, HRV. Twenty catalog entries, four distinct slot choices, Save/Cancel/Defaults. No history on Dashboard; history demo in Move/Vitals/Trends. Status is independent of widget slots. Missing labels, explicit demo and source boundaries. US units.
 
 N0 implements a responsive native approximation, not pixel-level visual parity. Known differences: progress bar instead of ring; static stage strip and illustrative history; no clinical/derived scores, no original icon-family assets, at the historical N0 point no per-widget graph/text toggle, preference persistence or detailed Settings/Help. N2 introduces those interactions; N0 is not the current capability list. Planned refinements before 1.0 include exact compact styling, accessibility/large fonts, focus order, per-widget styles, durable non-health preferences and physical keyboard mapping consistent with the OS. Reuse native shared design controls in final integration rather than forking them.

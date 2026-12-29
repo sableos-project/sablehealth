@@ -5,7 +5,8 @@
 | SH-N0 | 0.1.0 | Foundation, test-only UI and quality gates; no real health data |
 | SH-N1 | 0.2.0 | Official read-only Google Health authorization, API capability proof, live summary |
 | SH-N1.1 | 0.2.1 | Automatic Google-reported record origins, separate sleep records and daily-sync regression |
-| SH-N2 | 0.4.0 | History, full familiar UI and verified provider metrics |
+| SH-N2 | 0.4.1 | History, full familiar UI and verified provider metrics |
+| SH-N2.1 | 0.4.1 | Live-only UI, system-keyring refresh grant and silent reconnection |
 | SH-N3 | 0.6.0 | Encrypted offline cache, sync/recovery, private backup |
 | SH-N4 | 0.8.0 | Transparent source-aware analytics; no unsupported/proprietary scores |
 | SH-N5 | 0.9.0 | Native cross-build, performance, accessibility, device regression and security |
@@ -16,8 +17,10 @@ Sibling repositories unchanged; do not reopen prior Android M8-G technical accep
 ## Current delivery state
 SH-N1.1 (0.2.1) merged through PR #2, head `102b3eed64de0736ffb6390990462e1290838d6e`, main merge `d60323eaffa19e80151b01d1f1399563c26d2248`. Hosted native/security checks passed. Owner Titan 2 acceptance includes successful Google connection and populated views, separate sleep/origin records, Sync now twice, Today → Yesterday → Today, Demo hiding origins, and Disconnect clearing live values/origins. This is owner runtime evidence, not a binary attestation, provider completeness guarantee or other-device qualification.
 
-SH-N2 (0.4.0) device acceptance is on HOLD after an owner-reported full reboot; the cause remains unresolved. A separately qualified closed-reply read correction does not establish reboot recovery. Do not advance to SH-N3 or resume preview acceptance before incident review.
+SH-N2 (0.4.1) device acceptance is on HOLD after an owner-reported full reboot; the cause remains unresolved. A separately qualified closed-reply read correction does not establish reboot recovery. The owner has parked reboot resolution and authorized a live-only follow-up with remembered sign-in; no reboot-fix or stability claim is made.
 
 SH-N2 candidate scope: bounded 7/30/90-day history, saved non-health dashboard/theme choices, supported visual styles, ordering, Help and explicit provider availability. [SH-N2 scope and acceptance](SH_N2.md) defines its independent gates. Pixel-identical Android art, OS-shared controls, background sync, encrypted health storage, analytics and multi-phone qualification are not implied by this candidate.
 
 SH-N3 remains next after SH-N2 acceptance: encrypted offline health storage and recovery require a separate design and security review. No new health persistence is included here.
+
+Owner direction: Google integration has passed the requested live checks. Remove product Demo and park reboot resolution. SH-N2.1 adds remembered consent and focused live displays; its new storage/refresh paths require independent qualification. No repeat manual Demo acceptance is requested.

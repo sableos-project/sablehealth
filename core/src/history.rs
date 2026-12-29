@@ -55,25 +55,6 @@ pub extern "C" fn sh_range_plot(id: i32) -> i32 {
 }
 
 #[no_mangle]
-pub extern "C" fn sh_range_demo(id: i32, index: i32) -> i64 {
-    if !(0..90).contains(&index) {
-        return -1;
-    }
-    let day = i64::from(index % 7);
-    match id {
-        0 => 4100 + day * 450,
-        1 => 67 + day,
-        2 => 400 + day * 7,
-        4 => 60 + day,
-        5 => 35 + day * 2,
-        6 => 20 + day * 3,
-        7 => 120 + day * 15,
-        8 => 1700 + day * 80,
-        _ => -1,
-    }
-}
-
-#[no_mangle]
 pub extern "C" fn sh_day_valid(offset: i32) -> bool {
     (0..=365).contains(&offset)
 }
@@ -118,14 +99,11 @@ mod tests {
         }
     }
     #[test]
-    fn demonstration_and_preferences_never_imply_missing_live_data() {
+    fn preferences_never_imply_missing_live_data() {
         for id in 0..20 {
             assert!(sh_style_valid(id, 0));
             assert_eq!(sh_style_valid(id, 1), [0, 3].contains(&id));
             assert!(!sh_style_valid(id, 2));
-            for index in 0..90 {
-                assert!(sh_range_demo(id, index) >= -1);
-            }
         }
         for offset in [-1, 366] {
             assert!(!sh_day_valid(offset));
@@ -142,8 +120,5 @@ mod tests {
             [1, 0, 1, 0]
         );
         assert_eq!(sh_style_default(4), -1);
-        assert_eq!(sh_range_demo(0, -1), -1);
-        assert_eq!(sh_range_demo(0, 90), -1);
-        assert_eq!(sh_range_demo(12, 0), -1);
     }
 }

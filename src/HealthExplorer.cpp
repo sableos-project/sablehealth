@@ -54,7 +54,7 @@ void HealthModel::changeRange(GoogleHealth::HistoryQuery query) {
     if (!GoogleHealth::History::valid(query) || query == m_query) return;
     m_query = query; ++m_generation; m_cancel->store(true); m_summary.range = {};
     emit sessionChanged();
-    if (!m_demo) refresh();
+    refresh();
 }
 
 void HealthModel::openHistory() { auto query = m_query; query.enabled = true; changeRange(query); }
@@ -83,31 +83,20 @@ QVariant plotted(int id, const GoogleHealth::Metric &metric) {
 
 QVariantList HealthModel::rangeRows() const {
     QList<GoogleHealth::HistoryPoint> points;
-    if (m_demo) {
-        const auto last = QDate::fromString(recordDate(), Qt::ISODate);
-        for (int i = 0; i < m_query.days; ++i) {
-            const auto value = sh_range_demo(m_query.metric, i);
-            points.append({last.addDays(i + 1 - m_query.days), value < 0 ? GoogleHealth::Metric{}
-                : GoogleHealth::Metric{GoogleHealth::Status::Available, value}});
-        }
-    } else {
-        if (!sessionActive() || !m_query.enabled || !(m_summary.range.query == m_query)
-            || m_summary.range.end.toString(Qt::ISODate) != recordDate()) return {};
-        points = m_summary.range.points;
-    }
+    if (!sessionActive() || !m_query.enabled || !(m_summary.range.query == m_query)) return {};
+    points = m_summary.range.points;
     QVariantList result;
     for (const auto &point : points) {
         const auto metric = point.metric;
         const auto text = metric.status == GoogleHealth::Status::Multiple ? HealthFormat::variations(m_query.metric, metric)
             : metric.status == GoogleHealth::Status::Available ? HealthFormat::value(m_query.metric, metric.value) : QString::fromUtf8("—");
         result.append(QVariantMap{{"date", point.day.toString(Qt::ISODate)}, {"value", text},
-            {"plot", plotted(m_query.metric, metric)}, {"detail", m_demo ? QStringLiteral("Demo · synthetic data only") : pointCaption(metric)}});
+            {"plot", plotted(m_query.metric, metric)}, {"detail", pointCaption(metric)}});
     }
     return result;
 }
 
 QString HealthModel::rangeStatus() const {
-    if (m_demo) return QStringLiteral("Demo · synthetic data only");
     if (!sessionActive() && !connected()) return QStringLiteral("Connect Google Health to read history");
     if (m_reading) return QStringLiteral("Refreshing history · %1 days").arg(m_query.days);
     const auto &range = m_summary.range;

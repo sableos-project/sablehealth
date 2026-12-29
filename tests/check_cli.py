@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run the real native binary and assert exact CLI exit codes."""
+import os
 import subprocess
 import sys
 
@@ -7,6 +8,7 @@ import sys
 def expect(executable, expected, *arguments):
     result = subprocess.run(
         [executable, *arguments], capture_output=True, text=True, input="", timeout=10,
+        env=os.environ | {"DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent-sablehealth-test-bus"},
     )
     if result.returncode != expected:
         raise AssertionError(
@@ -22,6 +24,7 @@ def main():
     for size in ("bad", "411x411x411", "badx411", "411xbad", "239x411",
                  "411x239", "4097x411", "411x4097"):
         expect(executable, 2, "--smoke-test", "--size", size)
+    expect(executable, 3, "--check-keyring")
     expect(executable, 0, "--help")
     expect(executable, 0, "--version")
     expect(executable, 0, "--smoke-test")

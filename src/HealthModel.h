@@ -35,9 +35,10 @@ class HealthModel : public QObject {
     Q_PROPERTY(QString sessionStatus READ sessionStatus NOTIFY sessionChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY sessionChanged)
     Q_PROPERTY(bool connected READ connected NOTIFY sessionChanged)
-    Q_PROPERTY(bool demo READ demo WRITE setDemo NOTIFY demoChanged)
+    Q_PROPERTY(bool remembered READ remembered NOTIFY sessionChanged)
     Q_PROPERTY(QVariantList dashboardSlots READ dashboardSlots NOTIFY dashboardSlotsChanged)
     Q_PROPERTY(QStringList catalog READ catalog CONSTANT)
+    Q_PROPERTY(bool clientAvailable READ clientAvailable CONSTANT)
     Q_PROPERTY(QString defaultGoogleClientPath READ defaultGoogleClientPath CONSTANT)
     Q_PROPERTY(int recordDayOffset READ recordDayOffset WRITE setRecordDayOffset NOTIFY recordDayChanged)
     Q_PROPERTY(QString recordDate READ recordDate NOTIFY recordDayChanged)
@@ -77,6 +78,7 @@ public:
     Q_INVOKABLE void connectGoogle(const QUrl &file);
     Q_INVOKABLE void connectGooglePath(const QString &path);
     QString defaultGoogleClientPath() const;
+    bool clientAvailable() const;
     int recordDayOffset() const { return m_dayOffset; }
     QString recordDate() const;
     void setRecordDayOffset(int offset);
@@ -88,20 +90,19 @@ public:
     Q_INVOKABLE QVariantList heartRateZones(int maximum, int resting) const;
     bool busy() const;
     bool connected() const;
-    bool demo() const;
-    void setDemo(bool enabled);
+    bool remembered() const { return m_account->remembered(); }
+    Q_INVOKABLE void reconnect() { m_account->restore(); }
     QVariantList dashboardSlots() const;
     QStringList catalog() const;
-    Q_INVOKABLE QVariantMap metric(int id, bool demoMode, bool live = true) const;
-    Q_INVOKABLE QVariantList history(int series, bool demoMode) const;
+    Q_INVOKABLE QVariantMap metric(int id, bool live = true) const;
+    Q_INVOKABLE QVariantList history(int series) const;
     Q_INVOKABLE bool historyStale(int series) const { return m_summary.staleHistory.contains(series); }
-    Q_INVOKABLE QVariantList sleepSegments(bool demoMode) const;
+    Q_INVOKABLE QVariantList sleepSegments() const;
     Q_INVOKABLE bool saveWidgets(const QVariantList &selection);
     Q_INVOKABLE void resetWidgets();
 
 signals:
     void preferencesChanged();
-    void demoChanged();
     void sessionChanged();
     void dashboardSlotsChanged();
     void recordDayChanged();
@@ -113,7 +114,6 @@ private:
     QString m_preferencesFile = Preferences::path();
     QString m_preferencesStatus;
     GoogleHealth::HistoryQuery m_query;
-    bool m_demo = false;
     bool m_reading = false;
     QVariantList m_widgets;
     GoogleHealth::Summary m_summary;

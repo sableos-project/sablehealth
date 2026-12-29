@@ -1,5 +1,13 @@
 # Security and privacy
 
+## Current 0.4.1 boundary
+
+The app requests offline access to the same three Google Health read-only scopes. Access tokens and health data remain in session memory. Only the Desktop client identity/secret, refresh token and exact scope set are persisted, as one private Secret Service item with fixed non-personal lookup attributes. No credential enters QML, logs, ordinary config files or the source tree. The system keyring is required; no fallback file is written. A separate private atomic policy file contains only 1 or 0 to enable silent restoration. The local D-Bus plain transfer session matches the platform DAV adapter; keyring storage/unlock is owned by the OS service. No custom cryptography is implemented.
+
+Restore and refresh always revalidate linked identity before promoting an access token. A new access token never extends the old token lifetime before verification. Save follows verification, and failed saves do not report a durable connection. Explicit Disconnect serializes behind pending keyring operations, writes disabled policy before keyring deletion, cancels active generations and clears live data. Locked cleanup is visible; automatic restore stays disabled. Process exit clears memory without deleting the saved grant. Invalid grant/revocation requires explicit reconnect; ordinary network/keyring failure never opens a browser automatically.
+
+All D-Bus calls have two-second deadlines and execute on a single credential worker. Secret payloads are bounded to 8 KiB, reject duplicates/locked matches and validate schema, client, token and exact scopes before refresh. Test-only records and fake keyring services are isolated from the product. Demo mode and synthetic product values are removed. The paragraphs below describe historical milestones and are superseded by this boundary for credentials. Reboot investigation is parked by owner direction; no stability recovery is claimed.
+
 Sable Health is a local-first wellness viewer, not a medical device. SH-N0 has no account, Internet permission, OAuth, Bluetooth, wearable integration, real-data read, persistence, telemetry, or background worker. The only measurements are clearly marked synthetic samples; default is no records. Application and preview state reset on exit.
 
 Do not share personal health values, account IDs, raw provider responses, credentials, health backups, screenshots with identifying data, or signing keys in this repository. Report vulnerabilities privately through the maintainer or GitHub private vulnerability reporting if enabled.

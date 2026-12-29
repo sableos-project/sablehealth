@@ -1,210 +1,71 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Native presentation and bounded measurement normalization.
+//! Live-only native presentation catalog and bounded measurement normalization.
 #![forbid(unsafe_op_in_unsafe_fn)]
-
 pub mod history;
 pub mod provenance;
 pub mod provider;
 pub mod summary;
-
 use std::ffi::{c_char, CStr};
-
-struct Widget {
-    name: &'static CStr,
-    sample: Option<(&'static CStr, &'static CStr)>,
-    graph: i32,
-}
-
-impl Widget {
-    const fn demo(
-        name: &'static CStr,
-        value: &'static CStr,
-        detail: &'static CStr,
-        graph: i32,
-    ) -> Self {
-        Self {
-            name,
-            sample: Some((value, detail)),
-            graph,
-        }
-    }
-
-    const fn without_demo(name: &'static CStr) -> Self {
-        Self {
-            name,
-            sample: None,
-            graph: 0,
-        }
-    }
-}
-
-// Fixed IDs are part of the UI contract. Graph 1 = progress; 2 = sleep stages.
-static WIDGETS: [Widget; 20] = [
-    Widget::demo(c"Steps", c"7,420", c"of 9,000 · Demo", 1),
-    Widget::demo(c"Heart rate", c"74 bpm", c"Latest sample · Demo", 0),
-    Widget::demo(c"Sleep duration", c"7h 42m", c"Last night · Demo", 0),
-    Widget::demo(c"Sleep stages", c"7h 42m", c"Last night · Demo", 2),
-    Widget::demo(c"Resting heart rate", c"61 bpm", c"Resting · Demo", 0),
-    Widget::demo(c"HRV", c"43 ms", c"Overnight · Demo", 0),
-    Widget::demo(c"Active minutes", c"42 min", c"Demo", 0),
-    Widget::demo(c"Distance", c"3.4 mi", c"Demo", 0),
-    Widget::demo(c"Calories burned", c"512 kcal", c"Demo", 0),
-    Widget::without_demo(c"Exercise sessions"),
-    Widget::without_demo(c"Sleep schedule"),
-    Widget::without_demo(c"Respiratory rate"),
-    Widget::without_demo(c"SpO₂"),
-    Widget::without_demo(c"Skin temperature variation"),
-    Widget::without_demo(c"Heart rate zones"),
-    Widget::without_demo(c"Cardio fitness"),
-    Widget::without_demo(c"Weekly activity goal"),
-    Widget::without_demo(c"Readiness"),
-    Widget::without_demo(c"Personal baseline"),
-    Widget::without_demo(c"Data freshness details"),
+static WIDGETS: [&CStr; 20] = [
+    c"Steps",
+    c"Heart rate",
+    c"Sleep duration",
+    c"Sleep stages",
+    c"Resting heart rate",
+    c"HRV",
+    c"Active minutes",
+    c"Distance",
+    c"Calories burned",
+    c"Exercise sessions",
+    c"Sleep schedule",
+    c"Respiratory rate",
+    c"SpO₂",
+    c"Skin temperature variation",
+    c"Heart rate zones",
+    c"Cardio fitness",
+    c"Weekly activity goal",
+    c"Readiness",
+    c"Personal baseline",
+    c"Data freshness details",
 ];
-
 const DEFAULTS: [i32; 4] = [0, 1, 3, 5];
-const STEPS_HISTORY: [i32; 7] = [4100, 6800, 9000, 7300, 7050, 5900, 7420];
-const RESTING_HISTORY: [i32; 7] = [64, 66, 62, 61, 63, 60, 61];
-// Chronological synthetic segments (minutes, stage code). Not physiology.
-const SLEEP_SEGMENTS: [(i32, i32); 6] = [(60, 1), (84, 2), (90, 1), (48, 3), (132, 1), (48, 3)];
-
-fn find(id: i32) -> Option<&'static Widget> {
-    usize::try_from(id)
-        .ok()
-        .and_then(|index| WIDGETS.get(index))
-}
-
 #[no_mangle]
 pub extern "C" fn sh_widget_count() -> i32 {
     WIDGETS.len() as i32
 }
-
-fn widget_name(id: i32) -> &'static CStr {
-    find(id).map_or(c"Unavailable", |item| item.name)
-}
-
-fn widget_value(id: i32, demo: bool) -> &'static CStr {
-    let value = if demo {
-        let sample = find(id).and_then(|item| item.sample);
-        sample.map(|value| value.0)
-    } else {
-        None
-    };
-    value.unwrap_or(c"—")
-}
-
-fn widget_detail(id: i32, demo: bool) -> &'static CStr {
-    match (find(id), demo) {
-        (None, _) => c"Unknown widget",
-        (Some(item), true) => item.sample.map_or(c"No demo sample", |sample| sample.1),
-        (Some(_), false) => c"Not synced",
-    }
-}
-
 #[no_mangle]
 pub extern "C" fn sh_widget_name(id: i32) -> *const c_char {
-    widget_name(id).as_ptr()
+    WIDGETS
+        .get(id as usize)
+        .copied()
+        .unwrap_or(c"Unavailable")
+        .as_ptr()
 }
-
-#[no_mangle]
-pub extern "C" fn sh_widget_value(id: i32, demo: bool) -> *const c_char {
-    widget_value(id, demo).as_ptr()
-}
-
-#[no_mangle]
-pub extern "C" fn sh_widget_detail(id: i32, demo: bool) -> *const c_char {
-    widget_detail(id, demo).as_ptr()
-}
-
-#[no_mangle]
-pub extern "C" fn sh_widget_graph(id: i32, demo: bool) -> i32 {
-    if demo {
-        find(id).map_or(0, |item| item.graph)
-    } else {
-        0
-    }
-}
-
 #[no_mangle]
 pub extern "C" fn sh_default_widget(slot: i32) -> i32 {
-    usize::try_from(slot)
-        .ok()
-        .and_then(|index| DEFAULTS.get(index).copied())
-        .unwrap_or(-1)
+    DEFAULTS.get(slot as usize).copied().unwrap_or(-1)
 }
-
 #[no_mangle]
 pub extern "C" fn sh_selection_valid(a: i32, b: i32, c: i32, d: i32) -> bool {
     let ids = [a, b, c, d];
-    let valid_ids = ids.iter().all(|id| find(*id).is_some());
-    let distinct = ids.iter().enumerate().all(|(i, id)| !ids[..i].contains(id));
-    valid_ids && distinct
+    ids.iter()
+        .enumerate()
+        .all(|(i, id)| (0..sh_widget_count()).contains(id) && !ids[..i].contains(id))
 }
-
-#[no_mangle]
-pub extern "C" fn sh_history_sample(series: i32, index: i32, demo: bool) -> i32 {
-    if !demo {
-        return -1;
-    }
-    let values = match series {
-        0 => &STEPS_HISTORY,
-        1 => &RESTING_HISTORY,
-        _ => return -1,
-    };
-    usize::try_from(index)
-        .ok()
-        .and_then(|i| values.get(i).copied())
-        .unwrap_or(-1)
-}
-
-#[no_mangle]
-pub extern "C" fn sh_sleep_segment(index: i32, field: i32, demo: bool) -> i32 {
-    if !demo {
-        return -1;
-    }
-    let segment = usize::try_from(index)
-        .ok()
-        .and_then(|i| SLEEP_SEGMENTS.get(i).copied());
-    match (segment, field) {
-        (Some((duration, _)), 0) => duration,
-        (Some((_, stage)), 1) => stage,
-        _ => -1,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn catalog_and_values_are_explicit() {
+    fn live_catalog_and_selection_are_bounded() {
         assert_eq!(sh_widget_count(), 20);
-        for (id, item) in WIDGETS.iter().enumerate() {
-            let id = id as i32;
-            assert_eq!(widget_name(id), item.name);
-            assert_eq!(widget_value(id, false), c"—");
-            assert_eq!(widget_detail(id, false), c"Not synced");
-            assert!(!sh_widget_name(id).is_null());
-            assert!(!sh_widget_value(id, false).is_null());
-            assert!(!sh_widget_detail(id, false).is_null());
-            assert_eq!(sh_widget_graph(id, false), 0);
-            let sample = item.sample.unwrap_or((c"—", c"No demo sample"));
-            assert_eq!(widget_value(id, true), sample.0);
-            assert_eq!(widget_detail(id, true), sample.1);
-            assert_eq!(sh_widget_graph(id, true), item.graph);
+        for (id, name) in WIDGETS.iter().enumerate() {
+            assert_eq!(sh_widget_name(id as i32), name.as_ptr());
         }
-        for id in [i32::MIN, -1, 20, i32::MAX] {
-            assert_eq!(widget_name(id), c"Unavailable");
-            assert_eq!(widget_value(id, true), c"—");
-            assert_eq!(widget_detail(id, true), c"Unknown widget");
-            assert_eq!(sh_widget_graph(id, true), 0);
+        for id in [-1, i32::MIN, 20, i32::MAX] {
+            assert_eq!(sh_widget_name(id), c"Unavailable".as_ptr());
         }
-    }
-
-    #[test]
-    fn defaults_and_selection_are_bounded() {
-        for (slot, expected) in DEFAULTS.iter().enumerate() {
-            assert_eq!(sh_default_widget(slot as i32), *expected);
+        for (slot, id) in DEFAULTS.iter().enumerate() {
+            assert_eq!(sh_default_widget(slot as i32), *id);
         }
         assert_eq!(sh_default_widget(-1), -1);
         assert_eq!(sh_default_widget(4), -1);
@@ -213,28 +74,5 @@ mod tests {
         assert!(!sh_selection_valid(0, 1, 3, 3));
         assert!(!sh_selection_valid(-1, 1, 3, 5));
         assert!(!sh_selection_valid(0, 1, 3, 20));
-    }
-
-    #[test]
-    fn history_and_stages_are_demo_only_and_bounded() {
-        for (i, value) in STEPS_HISTORY.iter().enumerate() {
-            assert_eq!(sh_history_sample(0, i as i32, true), *value);
-            assert_eq!(sh_history_sample(1, i as i32, true), RESTING_HISTORY[i]);
-            assert_eq!(sh_history_sample(0, i as i32, false), -1);
-        }
-        assert_eq!(sh_history_sample(9, 0, true), -1);
-        assert_eq!(sh_history_sample(0, -1, true), -1);
-        assert_eq!(sh_history_sample(0, 7, true), -1);
-        let mut total = 0;
-        for (i, (duration, stage)) in SLEEP_SEGMENTS.iter().enumerate() {
-            assert_eq!(sh_sleep_segment(i as i32, 0, true), *duration);
-            assert_eq!(sh_sleep_segment(i as i32, 1, true), *stage);
-            assert_eq!(sh_sleep_segment(i as i32, 0, false), -1);
-            total += duration;
-        }
-        assert_eq!(total, 462);
-        assert_eq!(sh_sleep_segment(-1, 0, true), -1);
-        assert_eq!(sh_sleep_segment(6, 1, true), -1);
-        assert_eq!(sh_sleep_segment(0, 2, true), -1);
     }
 }

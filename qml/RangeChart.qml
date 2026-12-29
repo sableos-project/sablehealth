@@ -60,7 +60,7 @@ Rectangle {
         }
         Label {
             width: body.width
-            text: chart.rows.length ? (chart.selectedRow.detail || "") : qsTr("Connect or use Demo to explore history.")
+            text: chart.rows.length ? (chart.selectedRow.detail || "") : qsTr("Connect Google Health to explore your history.")
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             color: chart.secondary

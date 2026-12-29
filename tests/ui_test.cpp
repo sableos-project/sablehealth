@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "HealthModel.h"
+#include "LiveFixtures.h"
 #include <QDir>
 #include <QFile>
 #include <QStandardPaths>
@@ -38,6 +39,11 @@ class UiTest final : public QObject {
         m_window->resize(549, 549);
         m_window->requestActivate();
         return m_health && m_model;
+    }
+
+    bool fixture(bool enabled) {
+        const auto current = m_health->property("page").toString();
+        return load(enabled ? liveFixture() : GoogleHealth::Summary{}) && page(current);
     }
 
     bool page(const QString &name) {
@@ -95,7 +101,7 @@ private slots:
     }
 
     void historyPopupBackAndSavedLayout() {
-        m_model->setDemo(true);
+        QVERIFY(fixture(true));
         QVERIFY(page("History"));
         QTRY_COMPARE(m_model->rangeRows().size(), 7);
         auto picker = item("historyMetricPicker"); QVERIFY(picker);
@@ -120,7 +126,7 @@ private slots:
         QVERIFY(load());
         QCOMPARE(m_model->appearance(), QStringLiteral("Dark"));
         QCOMPARE(m_model->dashboardSlots(), QVariantList({1, 0, 3, 5}));
-        QVERIFY(!m_model->demo());
+        QVERIFY(m_model->metaObject()->indexOfProperty("demo") < 0);
         QVERIFY(page("Settings"));
         QVERIFY(QMetaObject::invokeMethod(m_health, "moveWidget", Q_ARG(QVariant, 0), Q_ARG(QVariant, 1)));
         QVERIFY(page("Dashboard"));
@@ -160,7 +166,7 @@ private slots:
     }
 
     void historyWindowsAtSupportedSizesAndThemes() {
-        m_model->setDemo(true);
+        QVERIFY(fixture(true));
         QVERIFY(page("History"));
         for (const auto &size : {QSize(411, 411), QSize(549, 549), QSize(432, 960)}) {
             m_window->resize(size);
@@ -168,9 +174,15 @@ private slots:
                 m_model->setAppearance(theme);
                 for (const int days : {7, 30, 90}) {
                     auto period = item(qPrintable(QStringLiteral("historyDays%1").arg(days))); QVERIFY(period);
+                    const auto oldDays = m_model->rangeDays();
                     period->forceActiveFocus(); QTest::keyClick(m_window, Qt::Key_Return);
-                    QTRY_COMPARE(m_model->rangeRows().size(), days);
+                    QTRY_COMPARE(m_model->rangeDays(), days);
+                    if (oldDays != days) QVERIFY(m_model->rangeRows().isEmpty());
                     QVERIFY(period->width() >= 48 && period->height() >= 48);
+                    auto records = liveFixture(); records.range.query.days = days; records.range.points.clear();
+                    for (int i = 0; i < days; ++i) records.range.points.append({records.date.addDays(i + 1 - days), {GoogleHealth::Status::Available, 100 + i}});
+                    QVERIFY(load(records)); m_window->resize(size); QVERIFY(page("History"));
+                    QTRY_COMPARE(m_model->rangeRows().size(), days);
                 }
                 QVERIFY(snapshot(QStringLiteral("history-90-%1x%2-%3").arg(size.width()).arg(size.height()).arg(theme)));
                 QVERIFY(page("Settings"));
@@ -213,13 +225,14 @@ private slots:
         QTRY_VERIFY(settings->hasActiveFocus());
         QTest::keyClick(m_window, Qt::Key_Enter);
         QTRY_COMPARE(m_health->property("page").toString(), QStringLiteral("Settings"));
-        auto demo = item("demoButton");
+        auto picker = item("dashboardPicker0");
         auto save = item("saveButton");
         auto scroll = item("pageScroll");
-        QVERIFY(demo && save && scroll);
-        demo->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(picker && save && scroll);
+        QVERIFY(!item("demoButton"));
+        picker->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(m_window, Qt::Key_Space);
-        QTRY_VERIFY(m_model->demo());
+        QTest::keyClick(m_window, Qt::Key_Back);
         QTRY_VERIFY(scroll->property("contentHeight").toDouble() > scroll->height());
         save->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY(scroll->property("contentY").toDouble() > 0);
@@ -248,12 +261,11 @@ private slots:
             QCOMPARE(m_health->property("page").toString(), QStringLiteral("Settings"));
             QVERIFY(snapshot(QString::fromLatin1(appearance).toLower() + "-settings"));
         }
-        QVERIFY(page("Move"));
-        auto maximum = item("maximumRate");
-        QVERIFY(maximum);
-        QTRY_COMPARE(backgroundColor(maximum), QColor("#FFFFFF"));
-        QVERIFY(m_health->setProperty("appearance", "Dark"));
-        QTRY_COMPARE(backgroundColor(maximum), QColor("#141414"));
+        QVERIFY(page("Dashboard"));
+        QVERIFY(item("quickSync"));
+        QVERIFY(item("quickDay0"));
+        QVERIFY(!item("demoButton"));
+
     }
 
     void recordDayChoices() {
@@ -340,7 +352,7 @@ private slots:
         QTRY_COMPARE(m_health->property("page").toString(), QStringLiteral("Dashboard"));
     }
 
-    void demoAndMissingGraphs() {
+    void liveRecordsAndMissingGraphs() {
         QVERIFY(page("Trends"));
         for (const auto name : {"stepsHistory", "restingHistory"}) {
             auto chart = item(name);
@@ -349,7 +361,7 @@ private slots:
             auto plot = chart->findChild<QQuickItem *>("historyPlot");
             QVERIFY(plot && !plot->isVisible());
         }
-        m_model->setDemo(true);
+        QVERIFY(fixture(true));
         QVERIFY(m_health->setProperty("appearance", "Dark"));
         for (const auto name : {"stepsHistory", "restingHistory"}) {
             auto chart = item(name);
@@ -357,10 +369,10 @@ private slots:
             auto plot = chart->findChild<QQuickItem *>("historyPlot");
             QTRY_VERIFY(plot->isVisible());
             auto label = chart->findChild<QObject *>("historyValues");
-            QVERIFY(label && label->property("text").toString().startsWith("Demo"));
+            QVERIFY(label && label->property("text").toString().startsWith("Google Health"));
         }
-        QVERIFY(snapshot("dark-demo-trends"));
-        m_model->setDemo(false);
+        QVERIFY(snapshot("dark-live-fixture-trends"));
+        QVERIFY(fixture(false));
         QTRY_VERIFY(samples(item("stepsHistory")).isEmpty());
     }
 
@@ -485,9 +497,7 @@ private slots:
                 }
             }
         }
-        m_model->setDemo(true);
-        QTRY_VERIFY(!item("sleepOrigin0"));
-        m_model->setDemo(false);
+        QVERIFY(m_model->metaObject()->indexOfProperty("demo") < 0);
         QTRY_VERIFY(item("sleepOrigin0"));
         m_model->clearSession();
         QTRY_VERIFY(!item("sleepOrigin0"));
@@ -525,6 +535,7 @@ int main(int argc, char **argv) {
     QTemporaryDir config;
     if (!config.isValid()) return 2;
     qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
+    QStandardPaths::setTestModeEnabled(true);
     QGuiApplication app(argc, argv);
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     qmlRegisterSingletonType<HealthModel>("Sable.Health", 1, 0, "HealthModel",

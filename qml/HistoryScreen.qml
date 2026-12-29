@@ -105,7 +105,7 @@ Column {
     ActionButton {
         objectName: "historySync"
         text: HealthModel.busy ? qsTr("Syncing…") : qsTr("Sync now")
-        enabled: HealthModel.connected && !HealthModel.busy && !HealthModel.demo
+        enabled: HealthModel.connected && !HealthModel.busy
         ink: screen.ink; surface: screen.surface; accent: screen.accent
         onClicked: HealthModel.refresh()
     }

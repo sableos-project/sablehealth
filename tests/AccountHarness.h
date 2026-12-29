@@ -9,12 +9,38 @@
 #include <QTemporaryFile>
 #include <QUrlQuery>
 #include <QtTest>
+#include <QMutex>
+#include <QMutexLocker>
+#include <atomic>
 
 namespace NativeTest {
+class MemoryStore final : public CredentialStore {
+    QMutex mutex;
+    QByteArray data;
+public:
+    std::atomic<Status> state{Status::Ready};
+    std::atomic_int saves{0}, removals{0};
+    QByteArray snapshot() { QMutexLocker lock(&mutex); return data; }
+    Result probe() override { return {state.load(), {}}; }
+    Result load() override { QMutexLocker lock(&mutex); return {state != Status::Ready ? state.load() : data.isEmpty() ? Status::Missing : Status::Ready, data}; }
+    Result save(const QByteArray &value) override { QMutexLocker lock(&mutex); if (state != Status::Ready) return {state.load(), {}}; data = value; ++saves; return {Status::Ready, {}}; }
+    Result remove() override { QMutexLocker lock(&mutex); data.fill('\0'); data.clear(); ++removals; return {Status::Ready, {}}; }
+};
+class TestAccount final : public NativeAccount {
+    bool browserCalled = false;
+public:
+    TestAccount(QNetworkAccessManager *network, Browser browser, std::shared_ptr<CredentialStore> store = std::make_shared<MemoryStore>())
+        : NativeAccount(network, [this, browser = std::move(browser)](const QUrl &url) { browserCalled = true; return browser(url); }, nullptr, std::move(store)) {}
+    void authorize(const QUrl &url) {
+        browserCalled = false;
+        NativeAccount::authorize(url);
+        QTest::qWaitFor([this] { return browserCalled || !pending(); }, 3000);
+    }
+};
 QByteArray tokenBody() {
     return QJsonDocument(QJsonObject{{"scope", NativeAccount::scopes().join(' ')},
                                     {"token_type", "Bearer"}, {"access_token", "synthetic.token"},
-                                    {"expires_in", 3600}}).toJson();
+                                    {"expires_in", 3600}, {"refresh_token", "synthetic.refresh"}}).toJson();
 }
 class Reply final : public QNetworkReply {
 public:
@@ -91,7 +117,7 @@ public:
         Q_ASSERT(request.url().toString() == "https://oauth2.googleapis.com/token");
         Q_ASSERT(data);
         lastForm = data->readAll();
-        Q_ASSERT(lastForm.contains("code_verifier="));
+        Q_ASSERT(lastForm.contains("code_verifier=") || lastForm.contains("grant_type=refresh_token"));
         auto *reply = new Reply(body, this, tokenStatus, 0, tokenError);
         reply->closeBeforeReady = closeToken && closeBeforeReady;
         reply->closeAfterReady = closeToken;

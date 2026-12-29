@@ -1,6 +1,6 @@
 # SH-N2 — History, familiar interactions and provider metrics
 
-Version 0.4.0. Base is merged main d60323eaffa19e80151b01d1f1399563c26d2248 (PR #2, tree a5eb3173298c75b3cfeccc0d870dfcec7b488576). The accepted N1.1 source and owner observations are not transferred as N2 acceptance.
+Version 0.4.1. Base is merged main d60323eaffa19e80151b01d1f1399563c26d2248 (PR #2, tree a5eb3173298c75b3cfeccc0d870dfcec7b488576). The accepted N1.1 source and owner observations are not transferred as N2 acceptance.
 
 ## Scope
 - Trends → Explore history: 7/30/90 daily points for steps, daily-average heart rate, sleep duration, resting heart rate, HRV, active minutes, distance, total calories, exercise sessions, respiratory rate, SpO₂, temperature variation and cardio fitness. End date browses up to 365 days back; today remains a partial day. The existing twenty-widget catalog and five primary tabs stay intact.
@@ -15,7 +15,7 @@ Google limits heart-rate/active-minutes/total-calories rollups to 14 days per re
 Primary references: [dailyRollUp](https://developers.google.com/health/reference/rest/v4/users.dataTypes.dataPoints/dailyRollUp), [reconcile](https://developers.google.com/health/reference/rest/v4/users.dataTypes.dataPoints/reconcile), [filters](https://developers.google.com/health/filters). Legacy interaction reference remains pinned in DESIGN_CONTRACT.md. Sibling/OS repositories are unchanged.
 
 ## Device acceptance hold and reply-lifecycle correction
-The owner reported a full device reboot during opening/page navigation after the prior N2 handoff. The bounded previous-kernel summary found no matching OOM/panic/watchdog/thermal/GPU signature, and the displayed crash archive directories predated the event. This is absence within the checked evidence, not exclusion of those causes. Exact reboot cause remains unresolved; keep the preview closed and PR draft. Do not infer phone stability from host CI.
+The owner reported a full device reboot during opening/page navigation after the prior N2 handoff. The bounded previous-kernel summary found no matching OOM/panic/watchdog/thermal/GPU signature, and the displayed crash archive directories predated the event. This is absence within the checked evidence, not exclusion of those causes. Exact reboot cause remains unresolved; keep the PR draft pending the new live-only build review; the owner has parked reboot investigation. Do not infer phone stability from host CI.
 
 The preview terminal also showed repeated QIODevice closed-reply reads. Completion handlers previously called readAll unconditionally after abort. Qt documents that finished is emitted after abort and the reply may then be closed. The correction checks readability before draining in both data and account paths. A closed successful-looking reply is held as a network failure, never accepted as a valid empty result or used to promote credentials. Byte limits, HTTP denial, deadlines, cancellation, linked-profile verification and scope policy remain intact. No warning suppression or OS change is used.
 

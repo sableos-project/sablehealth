@@ -9,11 +9,19 @@
 #include <QTimer>
 #include <QVariant>
 #include <QWindow>
+#include <cstdio>
 
 int main(int argc, char *argv[]) {
+    if (argc == 2 && QByteArray(argv[1]) == "--check-keyring") {
+        QCoreApplication core(argc, argv);
+        SecretServiceStore store;
+        const bool ready = store.probe().status == CredentialStore::Status::Ready;
+        fprintf(stdout, "%s\n", ready ? "KEYRING_READY" : "KEYRING_LOCKED_OR_UNAVAILABLE");
+        return ready ? 0 : 3;
+    }
     QGuiApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("Sable Health"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.4.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.4.1"));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     QCommandLineParser parser;
     parser.addHelpOption();
@@ -26,6 +34,7 @@ int main(int argc, char *argv[]) {
         QStringLiteral("Read a single approved access token from stdin; developer session only."));
     parser.addOption(session);
     parser.process(app);
+    app.setProperty("sablehealthSmoke", parser.isSet(smoke));
     if (parser.isSet(session)) {
         if (parser.isSet(smoke))
             return 2;

@@ -1,8 +1,16 @@
+# Current 0.4.1 live-only acceptance
+
+The owner has parked the reboot investigation and accepted the prior Google integration observations. No manual Demo test is requested. Verify the new exact source with native/security/Sonar gates, then the existing pinned ARM64 SDK. Run --check-keyring as the native phone user before the explicit preview; it reports availability only. No OS/keyring installation or Android work is included.
+
+One final Connect/approval should populate real records. Close/reopen this exact app and confirm automatic live refresh with no browser. Rebuild/reopen the same application identity and confirm the saved connection remains. Use Today/Yesterday/Today, Sync now, main tabs and History. Confirm updated live visual displays, both themes and popup-first Back. Disconnect must clear data and remove/disable automatic reconnection; reconnect after deliberate Disconnect requires consent. Google revocation/token expiry can require renewed approval, especially seven-day Testing grants. Report only fixed statuses/pass-fail, not credentials or private readings. Actual keyring availability and new-head physical behavior remain unqualified until observed.
+
+## Historical procedures (superseded where they mention Demo or session-only sign-in)
+
 # Build, test and acceptance
 
-Device acceptance HOLD: owner-reported full reboot remains unresolved; do not relaunch the preview pending incident review. The closed-reply warning correction requires separate exact-head host qualification.
+Device acceptance HOLD: owner-reported full reboot remains unresolved; the owner has parked that investigation and authorized continued live Google Health development. The closed-reply warning correction requires separate exact-head host qualification.
 
-Current candidate: SH-N2 (0.4.0), documented in [SH_N2.md](SH_N2.md). The SH-N1/SH-N1.1 paragraphs below are historical review procedures; PR #2 is merged with owner Titan 2 acceptance. N2 must pass its own exact-head checks and temporary preview review. No older pending-state paragraph transfers or cancels an observed acceptance.
+Current candidate: SH-N2 (0.4.1), documented in [SH_N2.md](SH_N2.md). The SH-N1/SH-N1.1 paragraphs below are historical review procedures; PR #2 is merged with owner Titan 2 acceptance. N2 must pass its own exact-head checks and temporary preview review. No older pending-state paragraph transfers or cancels an observed acceptance.
 
 Ubuntu 24.04 host (Qt 6.4+); install packages named in .github/workflows/quality.yml. Use the pinned Rust toolchain from repository root. The app itself has no third-party Rust dependencies. Build and test in a fresh working copy; no physical-device commands.
 

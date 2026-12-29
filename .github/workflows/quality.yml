@@ -27,7 +27,7 @@ jobs:
       - name: Install host build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y cmake g++ gcovr python3-coverage qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-dialogs qml6-module-qtquick-layouts qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript
+          sudo apt-get install --no-install-recommends -y dbus-daemon cmake g++ gcovr python3-coverage qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-dialogs qml6-module-qtquick-layouts qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript
           rustup toolchain install 1.92.0 --profile minimal --component rustfmt --component clippy --component llvm-tools-preview
           cargo install cargo-llvm-cov --version 0.6.16 --locked
       - name: Preflight (Rust and Qt)
