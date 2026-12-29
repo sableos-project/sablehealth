@@ -22,7 +22,7 @@ public:
                   std::shared_ptr<CredentialStore> store = {});
     ~NativeAccount() override;
     void authorize(const QUrl &clientFile);
-    void disconnectAccount(const QString &reason = {});
+    void disconnectAccount(QString reason = {});
     void endSession();
     void restore();
     void refreshAccess();

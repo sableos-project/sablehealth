@@ -47,7 +47,7 @@ bool NativeAccount::loadCredentials(const QByteArray &bytes) {
     return clientValid(m_client, m_secret) && GoogleHealth::validToken(m_refresh);
 }
 
-void NativeAccount::disconnectAccount(const QString &reason) {
+void NativeAccount::disconnectAccount(QString reason) {
     endSession();
     m_remembered = false;
     storeCall([](CredentialStore &store) { return store.remove(); }, [this, reason](CredentialStore::Result result) {
