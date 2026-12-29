@@ -3,6 +3,8 @@
 #include "GoogleHealth.h"
 #include <QCryptographicHash>
 #include <QDesktopServices>
+#include <QFutureWatcher>
+#include <QtConcurrent>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QJsonDocument>
@@ -104,15 +106,26 @@ NativeAccount::NativeAccount(QObject *parent)
     m_network->setProxy(QNetworkProxy::NoProxy);
 }
 
-NativeAccount::NativeAccount(QNetworkAccessManager *network, Browser browser, QObject *parent)
-    : QObject(parent), m_network(network), m_browser(std::move(browser)) {
+NativeAccount::NativeAccount(QNetworkAccessManager *network, Browser browser, QObject *parent, std::shared_ptr<CredentialStore> store)
+    : QObject(parent), m_network(network), m_browser(std::move(browser)),
+      m_store(store ? std::move(store) : std::make_shared<SecretServiceStore>()) {
+    m_storePool.setMaxThreadCount(1);
+    m_renewal.setSingleShot(true);
+    connect(&m_renewal, &QTimer::timeout, this, &NativeAccount::renew);
     m_deadline.setSingleShot(true);
     m_expiry.setSingleShot(true);
+    m_candidateExpiry.setSingleShot(true);
+    connect(&m_candidateExpiry, &QTimer::timeout, this, [this] { fail(QStringLiteral("Google verification expired · Retry connection")); });
     m_deadline.setTimerType(Qt::PreciseTimer);
     m_expiry.setTimerType(Qt::PreciseTimer);
+    // Candidate verification must never round the provider's token lifetime up.
+    m_candidateExpiry.setTimerType(Qt::PreciseTimer);
     connect(&m_server, &QTcpServer::newConnection, this, &NativeAccount::receiveCallback);
     connect(&m_deadline, &QTimer::timeout, this, [this] { fail(QStringLiteral("Authorization timed out")); });
-    connect(&m_expiry, &QTimer::timeout, this, [this] { fail(QStringLiteral("Session expired · Connect again")); });
+    connect(&m_expiry, &QTimer::timeout, this, [this] {
+        if (!pending()) renew();
+        emit stateChanged(QStringLiteral("Refreshing saved Google connection"));
+    });
 }
 
 QStringList NativeAccount::scopes() {
@@ -139,22 +152,28 @@ QByteArray NativeAccount::acceptedToken(const QByteArray &body) {
     return GoogleHealth::validToken(token) ? token : QByteArray{};
 }
 
-QByteArray NativeAccount::token() const { return m_token; }
-bool NativeAccount::connected() const { return !m_token.isEmpty(); }
+QByteArray NativeAccount::token() const { return connected() ? m_token : QByteArray{}; }
+bool NativeAccount::connected() const { return !m_token.isEmpty() && m_expiry.remainingTime() > 0; }
 bool NativeAccount::pending() const { return m_deadline.isActive(); }
 
-void NativeAccount::disconnectAccount() {
+NativeAccount::~NativeAccount() { endSession(); m_storePool.waitForDone(); }
+
+void NativeAccount::endSession() {
     const bool changed = !m_client.isEmpty() || connected() || m_server.isListening();
     ++m_generation;
     m_server.close();
     m_deadline.stop();
     m_expiry.stop();
+    m_candidateExpiry.stop();
+    m_renewal.stop();
     m_identityAttempts = 0;
+    m_refreshing = false;
+    m_needsSave = false;
     auto identityReply = m_identityReply;
     m_identityReply = nullptr;
     if (identityReply && !identityReply->isFinished())
         identityReply->abort();
-    for (auto *buffer : {&m_client, &m_secret, &m_state, &m_verifier, &m_token, &m_candidate}) {
+    for (auto *buffer : {&m_client, &m_secret, &m_state, &m_verifier, &m_token, &m_candidate, &m_refresh}) {
         buffer->fill('\0');
         buffer->clear();
     }
@@ -163,7 +182,7 @@ void NativeAccount::disconnectAccount() {
 }
 
 void NativeAccount::fail(const QString &message) {
-    disconnectAccount();
+    endSession();
     emit stateChanged(message);
 }
 
@@ -182,6 +201,19 @@ void NativeAccount::authorize(const QUrl &clientFile) {
         fail(QStringLiteral("Desktop client or local callback unavailable"));
         return;
     }
+    m_deadline.start(180000);
+    storeCall([](CredentialStore &store) { return store.probe(); }, [this](CredentialStore::Result result) {
+        if (result.status != CredentialStore::Status::Ready) {
+            fail(QStringLiteral("Secure keyring unavailable or locked · Unlock it, then retry"));
+            return;
+        }
+        beginConsent();
+    });
+}
+
+void NativeAccount::beginConsent() {
+    m_needsSave = true;
+    m_refreshing = false;
     m_state = randomText();
     m_verifier = randomText();
     // Google Desktop OAuth requires a loopback redirect, not a public HTTP server.
@@ -197,7 +229,7 @@ void NativeAccount::authorize(const QUrl &clientFile) {
              {"client_id", QString::fromLatin1(m_client)}, {"redirect_uri", m_redirect},
              {"response_type", "code"}, {"scope", scopes().join(' ')},
              {"state", QString::fromLatin1(m_state)}, {"code_challenge", QString::fromLatin1(challenge(m_verifier))},
-             {"code_challenge_method", "S256"}, {"access_type", "online"}, {"prompt", "consent"}})
+             {"code_challenge_method", "S256"}, {"access_type", "offline"}, {"prompt", "consent"}})
         fields.addQueryItem(field.first, field.second);
     url.setQuery(fields);
     m_deadline.start(180000);
@@ -271,26 +303,7 @@ void NativeAccount::exchange(const QByteArray &code) {
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
     const auto encoded = fields.query(QUrl::FullyEncoded).replace(QChar(0x2b), QStringLiteral("%2B"));
     auto *reply = m_network->post(request, encoded.toUtf8());
-    readReply(reply, [this](QNetworkReply *response, const QByteArray &body) {
-        const auto failure = responseFailure(response, body);
-        if (!failure.isEmpty()) {
-            fail(QStringLiteral("Authorization failed · ") + failure);
-            return;
-        }
-        const auto token = acceptedToken(body);
-        const auto expiry = QJsonDocument::fromJson(body).object().value("expires_in").toInt();
-        if (token.isEmpty() || expiry < 1 || expiry > 86400) {
-            fail(QStringLiteral("Authorization failed · Required permissions or token response invalid"));
-            return;
-        }
-        m_candidate = token;
-        m_verifier.fill('\0');
-        m_verifier.clear();
-        m_secret.fill('\0');
-        m_secret.clear();
-        m_expiry.start(expiry * 1000);
-        checkIdentity();
-    });
+    readReply(reply, [this](QNetworkReply *response, const QByteArray &body) { acceptResponse(response, body); });
 }
 
 void NativeAccount::readReply(QNetworkReply *reply,
@@ -299,16 +312,20 @@ void NativeAccount::readReply(QNetworkReply *reply,
     auto body = std::make_shared<QByteArray>();
     const auto generation = m_generation;
     connect(reply, &QNetworkReply::readyRead, this, [reply, body] {
+        if (!reply->isReadable()) return;
         body->append(reply->readAll());
         if (body->size() > 16384)
             reply->abort();
     });
     connect(reply, &QNetworkReply::finished, this, [this, reply, body, generation, complete = std::move(complete)] {
         reply->deleteLater();
-        body->append(reply->readAll());
+        if (reply->isReadable()) body->append(reply->readAll());
         if (generation == m_generation) {
             if (body->size() > 16384)
                 fail(QStringLiteral("Google response exceeded the safe limit"));
+            else if (!reply->isReadable() && reply->error() == QNetworkReply::NoError
+                     && reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200)
+                fail(QStringLiteral("Google response closed before completion · Connect again"));
             else
                 complete(reply, *body);
         }
@@ -318,7 +335,7 @@ void NativeAccount::readReply(QNetworkReply *reply,
 }
 
 void NativeAccount::checkIdentity() {
-    const int timeout = std::min({30000, m_deadline.remainingTime(), m_expiry.remainingTime()});
+    const int timeout = std::min({30000, m_deadline.remainingTime(), m_candidateExpiry.remainingTime()});
     if (timeout <= 0) {
         fail(QStringLiteral("Authorization expired · Connect again"));
         return;
@@ -366,13 +383,11 @@ void NativeAccount::checkIdentity() {
             fail(QStringLiteral("Google Health account could not be verified · Invalid identity response"));
             return;
         }
-        if (m_deadline.remainingTime() <= 0 || m_expiry.remainingTime() <= 0) {
+        if (m_deadline.remainingTime() <= 0 || m_candidateExpiry.remainingTime() <= 0) {
             fail(QStringLiteral("Authorization expired · Connect again"));
             return;
         }
-        m_token = std::move(m_candidate);
-        m_deadline.stop();
-        emit authorized();
+        saveVerified();
     });
 }
 
@@ -384,13 +399,17 @@ bool NativeAccount::retryIdentity(QNetworkReply *response, bool timedOut) {
              QNetworkReply::NetworkSessionFailedError}.contains(response->error())));
     if (!transient || response->error() == QNetworkReply::SslHandshakeFailedError
         || response->hasRawHeader("Retry-After") || m_identityAttempts >= 2
-        || m_deadline.remainingTime() <= 500 || m_expiry.remainingTime() <= 500)
+        || m_deadline.remainingTime() <= 500 || m_candidateExpiry.remainingTime() <= 500)
         return false;
     const auto generation = m_generation;
     emit stateChanged(QStringLiteral("Google Health temporarily unavailable · Retrying verification once"));
     QTimer::singleShot(500, this, [this, generation] {
-        if (generation == m_generation && pending() && m_deadline.remainingTime() > 0 && m_expiry.remainingTime() > 0)
+        if (generation == m_generation && pending() && m_deadline.remainingTime() > 0 && m_candidateExpiry.remainingTime() > 0)
             checkIdentity();
     });
     return true;
+}
+
+QString NativeAccount::responseMessage(QNetworkReply *reply, const QByteArray &body) {
+    return responseFailure(reply, body);
 }

@@ -5,7 +5,8 @@
 | SH-N0 | 0.1.0 | Foundation, test-only UI and quality gates; no real health data |
 | SH-N1 | 0.2.0 | Official read-only Google Health authorization, API capability proof, live summary |
 | SH-N1.1 | 0.2.1 | Automatic Google-reported record origins, separate sleep records and daily-sync regression |
-| SH-N2 | 0.4.0 | History, full familiar UI and verified provider metrics |
+| SH-N2 | 0.4.1 | History, full familiar UI and verified provider metrics |
+| SH-N2.1 | 0.4.1 | Live-only UI, system-keyring refresh grant and silent reconnection |
 | SH-N3 | 0.6.0 | Encrypted offline cache, sync/recovery, private backup |
 | SH-N4 | 0.8.0 | Transparent source-aware analytics; no unsupported/proprietary scores |
 | SH-N5 | 0.9.0 | Native cross-build, performance, accessibility, device regression and security |
@@ -13,14 +14,13 @@
 
 Sibling repositories unchanged; do not reopen prior Android M8-G technical acceptance or reinterpret its owner closure as full qualification. Only official Google Health read scopes planned. No Gadgetbridge, direct ring/watch data, Health Connect, Android app or cloud service. Each milestone has independent source identity, CI, local test and device gates; an unexecuted test is not PASS.
 
-SH-N1 reader follow-up: one native Sync now flow; Today/Yesterday date selection with provider-local wake-day sleep; bounded three-request concurrency and range-based history; explicit partial/error/previous-reading states. Host qualification and owner physical/API acceptance remain separate. The Android runtime is outside this follow-up. See SH_N1.md for bounds, privacy and remaining source-attribution limits.
+## Current delivery state
+SH-N1.1 (0.2.1) merged through PR #2, head `102b3eed64de0736ffb6390990462e1290838d6e`, main merge `d60323eaffa19e80151b01d1f1399563c26d2248`. Hosted native/security checks passed. Owner Titan 2 acceptance includes successful Google connection and populated views, separate sleep/origin records, Sync now twice, Today → Yesterday → Today, Demo hiding origins, and Disconnect clearing live values/origins. This is owner runtime evidence, not a binary attestation, provider completeness guarantee or other-device qualification.
 
-SH-N1 phone follow-up: compact live stage totals and specific temperature validation captions. Wake-date acquisition, daily vitals and both history graphs are owner-observed; temperature cause, exact source attribution and new-head acceptance remain open.
+SH-N2 (0.4.1) device acceptance is on HOLD after an owner-reported full reboot; the cause remains unresolved. A separately qualified closed-reply read correction does not establish reboot recovery. The owner has parked reboot resolution and authorized a live-only follow-up with remembered sign-in; no reboot-fix or stability claim is made.
 
-SH-N1 temperature resolution now handles multiple records transparently in the existing card instead of adding source configuration. New-head hosted and phone qualification remain separate; exact Apple/Fitbit attribution remains open.
+SH-N2 candidate scope: bounded 7/30/90-day history, saved non-health dashboard/theme choices, supported visual styles, ordering, Help and explicit provider availability. [SH-N2 scope and acceptance](SH_N2.md) defines its independent gates. Pixel-identical Android art, OS-shared controls, background sync, encrypted health storage, analytics and multi-phone qualification are not implied by this candidate.
 
-SH-N1 verification follow-up adds precise private-safe connection diagnostics and one bounded retry for temporary identity GET failures. Identity verification and read-only consent remain required. Live Google verification failure is not yet reproduced by the author; exact provider/device cause awaits the detailed caption.
+SH-N3 remains next after SH-N2 acceptance: encrypted offline health storage and recovery require a separate design and security review. No new health persistence is included here.
 
-SH-N1 identity timeout follow-up targets the now-observed authenticated profile timeout with fresh HTTPS/HTTP1 requests, hard 30-second attempt bounds and cancellation-safe diagnostics. Actual protocol cause and new-head physical recovery remain unqualified; no broader OS or Android work is included.
-
-Current follow-up: see [SH-N1.1](SH_N11.md). The prior Titan connection/sync recovery is owner-observed; this new candidate remains pending owner build and acceptance. No prior acceptance is transferred to the new head.
+Owner direction: Google integration has passed the requested live checks. Remove product Demo and park reboot resolution. SH-N2.1 adds remembered consent and focused live displays; its new storage/refresh paths require independent qualification. No repeat manual Demo acceptance is requested.

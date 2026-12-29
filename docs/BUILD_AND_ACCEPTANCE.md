@@ -1,4 +1,16 @@
+# Current 0.4.1 live-only acceptance
+
+The owner has parked the reboot investigation and accepted the prior Google integration observations. No manual Demo test is requested. Verify the new exact source with native/security/Sonar gates, then the existing pinned ARM64 SDK. Run --check-keyring as the native phone user before the explicit preview; it reports availability only. No OS/keyring installation or Android work is included.
+
+One final Connect/approval should populate real records. Close/reopen this exact app and confirm automatic live refresh with no browser. Rebuild/reopen the same application identity and confirm the saved connection remains. Use Today/Yesterday/Today, Sync now, main tabs and History. Confirm updated live visual displays, both themes and popup-first Back. Disconnect must clear data and remove/disable automatic reconnection; reconnect after deliberate Disconnect requires consent. Google revocation/token expiry can require renewed approval, especially seven-day Testing grants. Report only fixed statuses/pass-fail, not credentials or private readings. Actual keyring availability and new-head physical behavior remain unqualified until observed.
+
+## Historical procedures (superseded where they mention Demo or session-only sign-in)
+
 # Build, test and acceptance
+
+Device acceptance HOLD: owner-reported full reboot remains unresolved; the owner has parked that investigation and authorized continued live Google Health development. The closed-reply warning correction requires separate exact-head host qualification.
+
+Current candidate: SH-N2 (0.4.1), documented in [SH_N2.md](SH_N2.md). The SH-N1/SH-N1.1 paragraphs below are historical review procedures; PR #2 is merged with owner Titan 2 acceptance. N2 must pass its own exact-head checks and temporary preview review. No older pending-state paragraph transfers or cancels an observed acceptance.
 
 Ubuntu 24.04 host (Qt 6.4+); install packages named in .github/workflows/quality.yml. Use the pinned Rust toolchain from repository root. The app itself has no third-party Rust dependencies. Build and test in a fresh working copy; no physical-device commands.
 
@@ -36,3 +48,5 @@ Owner verification follow-up: the generic account-could-not-be-verified caption 
 Identity timeout acceptance: the owner photograph confirms timeout during linked-account verification after token acceptance. Separate unauthenticated curl probes returned quickly in both default and IPv4 modes; these do not qualify Qt or the authenticated endpoint. Build the new exact head using the existing pinned SDK and reconnect using the existing client. Observe successful verification and reads, or the complete fixed phase/attempt/elapsed caption. No new curl install, OS rebuild, scope change or client transfer is required. The new head is not phone-accepted by hosted fixtures.
 
 SH-N1.1 acceptance uses the same isolated pinned Docker build and temporary Titan preview; no OS build or Android container is needed. See SH_N11.md for scope and evidence. In Sources inspect Google-reported origins; in Sleep inspect individual records separately from combined/primary cards. Confirm that unknown metadata stays unknown. Use Sync now twice and Today → Yesterday → Today; date changes must clear old origins before the new read. A failed metadata read must say Origins partial without reassigning successful totals. Disconnect must remove live values and origins; Demo must show no live source labels. Keep health values, provider/device names, screenshots and raw responses private. Report only fixed status/captions or pass/fail observations.
+
+SH-N2 owner review: use the consolidated exact-head runner and existing staged client. Verify saved appearance/widget ordering/Text-Visual styles across preview restart, Cancel versus Save and Defaults, Help draft retention, History 7/30/90 windows and end-date controls, point dates/units and visible gaps, repeated Sync now and popup-first physical Back. Confirm Demo/Disconnect preserve the previous privacy behavior. Do not upload live health screenshots or provider/device names. Only UI preferences persist; no offline health cache, permanent native install or OS integration is included.

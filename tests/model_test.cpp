@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "HealthModel.h"
+#include "GoogleHistory.h"
+#include "HealthFormat.h"
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QtTest>
 #include "AccountHarness.h"
 #include <QSemaphore>
@@ -13,18 +17,107 @@ class ModelTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void init() { QFile::remove(Preferences::path()); }
+    void uiPreferencesSurviveRestartWithoutHealthState() {
+        {
+            HealthModel model;
+            model.setAppearance("Dark");
+            QVERIFY(model.saveLayout({3, 0, 5, 1}, {1, 1, 0, 0}));
+            QVERIFY(!model.saveLayout({3, 0, 5, 1}, {1, 1, 1, 0}));
+            model.setRecordDayOffset(30);
+        }
+        HealthModel restored;
+        QCOMPARE(restored.appearance(), QStringLiteral("Dark"));
+        QCOMPARE(restored.dashboardSlots(), QVariantList({3, 0, 5, 1}));
+        QCOMPARE(restored.dashboardStyles(), QVariantList({1, 1, 0, 0}));
+        QVERIFY(!restored.connected() && !restored.sessionActive());
+        QCOMPARE(restored.recordDayOffset(), 0);
+        QVERIFY(restored.rangeRows().isEmpty());
+        restored.resetWidgets();
+        QCOMPARE(restored.dashboardStyles(), QVariantList({1, 0, 1, 0}));
+        QCOMPARE(restored.appearance(), QStringLiteral("Dark"));
+    }
+
+    void corruptPreferencesCanBeRepairedAndSaveFailureKeepsChoices() {
+        const auto path = Preferences::path();
+        QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+        QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly)); file.write("bad json"); file.close();
+        HealthModel model;
+        QVERIFY(!model.preferencesStatus().isEmpty());
+        QVERIFY(model.saveLayout({0, 1, 3, 5}, {1, 0, 1, 0}));
+        QVERIFY(model.preferencesStatus().isEmpty());
+        QVERIFY(Preferences::load(path).status.isEmpty());
+        QVERIFY(QFile::remove(path)); QVERIFY(QDir().mkdir(path));
+        model.setAppearance("Dark");
+        QCOMPARE(model.appearance(), QStringLiteral("System"));
+        QVERIFY(model.preferencesStatus().contains("could not be saved"));
+        QVERIFY(QDir().rmdir(path));
+    }
+
+    void historyGapsUnitsAndSelectionNeverMixWindows() {
+        using GoogleHealth::Status;
+        GoogleHealth::Summary summary{QDate::currentDate(), {{0, {Status::Available, 1}}}};
+        summary.range.query = {7, 7, true}; summary.range.end = summary.date;
+        summary.range.points = {{summary.date.addDays(-2), {Status::Available, 0}},
+            {summary.date.addDays(-1), {}}, {summary.date, {Status::Available, 125}}};
+        HealthModel::seedSession(summary); HealthModel model;
+        QCOMPARE(model.rangeMetric(), 7); QCOMPARE(model.rangeMetricIndex(), 6);
+        QCOMPARE(model.rangeMetrics().size(), 13);
+        QCOMPARE(model.rangeRows().size(), 3);
+        QCOMPARE(model.rangeRows()[0].toMap().value("plot").toDouble(), 0.0);
+        QVERIFY(model.rangeRows()[1].toMap().value("plot").isNull());
+        QCOMPARE(model.rangeRows()[2].toMap().value("plot").toDouble(), 1.25);
+        QCOMPARE(model.rangeRows()[2].toMap().value("value").toString(), QStringLiteral("1.25 mi"));
+        QVERIFY(model.rangeStatus().contains("1 gaps"));
+        model.setRangeDays(8); model.setRangeMetric(3); QCOMPARE(model.rangeDays(), 7); QCOMPARE(model.rangeMetric(), 7);
+        model.setRangeDays(30); QVERIFY(model.rangeRows().isEmpty());
+        model.setRangeDays(90); QVERIFY(model.rangeRows().isEmpty());
+        model.setRangeMetric(13); QVERIFY(model.rangeRows().isEmpty());
+        QCOMPARE(model.rangePlot(), 1); QVERIFY(model.rangeUnit().contains("F"));
+        QVERIFY(model.rangeRows().isEmpty());
+        model.clearSession(); QVERIFY(model.rangeRows().isEmpty());
+        summary.range.query = {13, 7, true}; summary.range.points = {{summary.date, {Status::Available, 9950}}};
+        HealthModel::seedSession(summary); HealthModel temperature;
+        QCOMPARE(temperature.rangeRows().first().toMap().value("plot").toDouble(), -0.9);
+        summary.range.points[0].metric.status = Status::Multiple;
+        summary.range.points[0].metric.readings = {9950, 10025};
+        HealthModel::seedSession(summary); HealthModel multiple;
+        QVERIFY(multiple.rangeRows().first().toMap().value("plot").isNull());
+        QVERIFY(multiple.rangeRows().first().toMap().value("value").toString().contains("0.45"));
+        multiple.setRecordDayOffset(1); QVERIFY(multiple.rangeRows().isEmpty());
+        QVERIFY(!multiple.widgetAvailability(14).isEmpty());
+        QVERIFY(!multiple.widgetAvailability(18).isEmpty());
+        QVERIFY(!multiple.widgetAvailability(19).isEmpty());
+    }
+
+    void reportedSleepTotalsAreProportionsNotInventedTimeline() {
+        using GoogleHealth::Status;
+        GoogleHealth::Summary summary{QDate::currentDate(), {{2, {Status::Available, 420}}}};
+        summary.descriptions[3] = "Light 5h · Deep 1h · REM 1h";
+        summary.stageTotals = {{"LIGHT", 300}, {"DEEP", 60}, {"REM", 60}, {"AWAKE", 20}};
+        HealthModel::seedSession(summary); HealthModel model;
+        QCOMPARE(model.sleepSegments().size(), 4);
+        QCOMPARE(model.sleepSegments().first().toMap().value("total").toLongLong(), qint64(440));
+        QCOMPARE(model.metric(3).value("graph").toInt(), 2);
+        summary.stageTotals["ASLEEP"] = 420;
+        HealthModel::seedSession(summary); HealthModel general;
+        QVERIFY(general.sleepSegments().isEmpty());
+        QCOMPARE(general.metric(3).value("graph").toInt(), 0);
+        model.clearSession(); QVERIFY(model.sleepSegments().isEmpty());
+    }
+
     void defaultsAndPrivacy() {
         HealthModel model;
         QCOMPARE(model.catalog().size(), 20);
         QCOMPARE(model.dashboardSlots(), QVariantList({0, 1, 3, 5}));
-        QVERIFY(!model.demo());
+        QVERIFY(model.metaObject()->indexOfProperty("demo") < 0);
         for (int i = 0; i < model.catalog().size(); ++i) {
-            const auto metric = model.metric(i, false);
+            const auto metric = model.metric(i);
             QCOMPARE(metric.value("value").toString(), QString::fromUtf8("—"));
             QCOMPARE(metric.value("graph").toInt(), 0);
         }
-        QVERIFY(model.history(0, false).isEmpty());
-        QVERIFY(model.sleepSegments(false).isEmpty());
+        QVERIFY(model.history(0).isEmpty());
+        QVERIFY(model.sleepSegments().isEmpty());
     }
 
     void invalidInputsAndSignals() {
@@ -41,18 +134,17 @@ private slots:
         QVERIFY(!model.saveWidgets({-1, 1, 2, 3}));
         QCOMPARE(selectionChanged.count(), 1);
         QCOMPARE(model.dashboardSlots(), QVariantList({4, 5, 6, 7}));
-        QVERIFY(model.history(-1, true).isEmpty());
-        QVERIFY(model.history(2, true).isEmpty());
-        QCOMPARE(model.history(1, true).size(), 7);
-        QCOMPARE(model.metric(-1, true).value("name").toString(), QStringLiteral("Unavailable"));
-        QCOMPARE(model.metric(20, true).value("detail").toString(), QStringLiteral("Unknown widget"));
-        QCOMPARE(model.metric(9, true).value("value").toString(), QString::fromUtf8("—"));
+        QVERIFY(model.history(-1).isEmpty());
+        QVERIFY(model.history(2).isEmpty());
+        QVERIFY(model.history(1).isEmpty());
+        QCOMPARE(model.metric(-1).value("name").toString(), QStringLiteral("Unavailable"));
+        QCOMPARE(model.metric(20).value("detail").toString(), QStringLiteral("Unknown widget"));
+        QCOMPARE(model.metric(9).value("value").toString(), QString::fromUtf8("—"));
         model.resetWidgets();
         QCOMPARE(selectionChanged.count(), 2);
         model.resetWidgets();
         QCOMPARE(selectionChanged.count(), 2);
-        model.setDemo(false);
-        QVERIFY(!model.demo());
+        QVERIFY(model.metaObject()->indexOfProperty("demo") < 0);
     }
 
     void liveSummaryAndClear() {
@@ -65,24 +157,23 @@ private slots:
         HealthModel model;
         QVERIFY(model.sessionActive());
         QVERIFY(model.sessionStatus().contains("2026-12-25"));
-        QCOMPARE(model.metric(0, false).value("value").toString(), QStringLiteral("0"));
-        QCOMPARE(model.metric(1, false).value("value").toString(), QStringLiteral("74 bpm"));
-        QCOMPARE(model.metric(2, false).value("value").toString(), QStringLiteral("7h 42m"));
-        QCOMPARE(model.metric(7, false).value("value").toString(), QStringLiteral("1.00 mi"));
+        QCOMPARE(model.metric(0).value("value").toString(), QStringLiteral("0"));
+        QCOMPARE(model.metric(1).value("value").toString(), QStringLiteral("74 bpm"));
+        QCOMPARE(model.metric(2).value("value").toString(), QStringLiteral("7h 42m"));
+        QCOMPARE(model.metric(7).value("value").toString(), QStringLiteral("1.00 mi"));
         for (int id : {4, 5, 6})
-            QCOMPARE(model.metric(id, false).value("value").toString(), QString::fromUtf8("—"));
-        QVERIFY(model.metric(4, false).value("detail").toString().contains("incomplete"));
-        QVERIFY(model.metric(5, false).value("detail").toString().contains("Access"));
-        QVERIFY(model.metric(6, false).value("detail").toString().contains("No record"));
-        QCOMPARE(model.metric(0, true).value("value").toString(), QStringLiteral("7,420"));
-        QCOMPARE(model.metric(0, false, false).value("value").toString(), QString::fromUtf8("—"));
+            QCOMPARE(model.metric(id).value("value").toString(), QString::fromUtf8("—"));
+        QVERIFY(model.metric(4).value("detail").toString().contains("incomplete"));
+        QVERIFY(model.metric(5).value("detail").toString().contains("Access"));
+        QVERIFY(model.metric(6).value("detail").toString().contains("No record"));
+        QCOMPARE(model.metric(0, false).value("value").toString(), QString::fromUtf8("—"));
         QSignalSpy changed(&model, &HealthModel::sessionChanged);
         model.clearSession();
         model.clearSession();
         QCOMPARE(changed.count(), 1);
         QVERIFY(!model.sessionActive());
         QVERIFY(model.sessionStatus().contains("Not connected"));
-        QCOMPARE(model.metric(0, false).value("value").toString(), QString::fromUtf8("—"));
+        QCOMPARE(model.metric(0).value("value").toString(), QString::fromUtf8("—"));
     }
 
     void nativeControlsAndLegacyAnalytics() {
@@ -103,7 +194,7 @@ private slots:
     void clientFilePaths() {
         Manager manager;
         QUrl auth;
-        NativeAccount account(&manager, [&](const QUrl &url) { auth = url; return true; });
+        TestAccount account(&manager, [&](const QUrl &url) { auth = url; return true; });
         HealthModel model(&account, [](QDate, const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
             return GoogleHealth::Summary{};
         });
@@ -130,8 +221,8 @@ private slots:
         file.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}");
         file.close();
         model.connectGooglePath(path);
+        QTRY_VERIFY(!auth.isEmpty());
         QVERIFY(model.busy());
-        QVERIFY(!auth.isEmpty());
         model.clearSession();
         QVERIFY(!model.busy());
     }
@@ -141,7 +232,7 @@ private slots:
         manager.identityStatus = 400;
         manager.identity = "{\"error\":{\"details\":[{\"reason\":\"ACCOUNT_NOT_LINKED\"}]}}";
         QUrl auth;
-        NativeAccount account(&manager, [&](const QUrl &url) { auth = url; return true; });
+        TestAccount account(&manager, [&](const QUrl &url) { auth = url; return true; });
         int reads = 0;
         HealthModel model(&account, [&](QDate, const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
             ++reads;
@@ -151,9 +242,8 @@ private slots:
         QVERIFY(client.open());
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}");
         client.flush();
-        model.setDemo(true);
-        model.connectGoogle(QUrl::fromLocalFile(client.fileName()));
-        QVERIFY(!model.demo());
+        auth.clear(); model.connectGoogle(QUrl::fromLocalFile(client.fileName())); QTRY_VERIFY(auth.isValid());
+        QVERIFY(model.metaObject()->indexOfProperty("demo") < 0);
         callback(auth, "code=synthetic");
         QTRY_VERIFY(!model.busy());
         QVERIFY(!model.connected());
@@ -174,7 +264,7 @@ private slots:
         if (hardTimeout) manager.identityDelay = 10000;
         else manager.identityStatuses = {503, 200};
         QUrl auth;
-        NativeAccount account(&manager, [&](const QUrl &value) { auth = value; return true; });
+        TestAccount account(&manager, [&](const QUrl &value) { auth = value; return true; });
         std::atomic_int reads{0};
         HealthModel model(&account, [&](QDate date, const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
             ++reads;
@@ -182,7 +272,7 @@ private slots:
         });
         QTemporaryFile client; QVERIFY(client.open());
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
-        model.connectGoogle(QUrl::fromLocalFile(client.fileName())); callback(auth, "code=synthetic");
+        auth.clear(); model.connectGoogle(QUrl::fromLocalFile(client.fileName())); QTRY_VERIFY(auth.isValid()); callback(auth, "code=synthetic");
         if (hardTimeout) {
             QTRY_COMPARE(manager.identityCalls, 1);
             auto timer = manager.identityReply->findChild<QTimer *>("identityRequestDeadline"); QVERIFY(timer);
@@ -194,7 +284,7 @@ private slots:
         QVERIFY(!model.connected() && !model.sessionActive() && model.busy());
         QTRY_VERIFY(model.connected() && !model.busy());
         QCOMPARE(reads.load(), 1); QCOMPARE(manager.calls, 1); QCOMPARE(manager.identityCalls, 2);
-        QCOMPARE(model.metric(0, false).value("value").toString(), QStringLiteral("1234"));
+        QCOMPARE(model.metric(0).value("value").toString(), QStringLiteral("1234"));
         model.clearSession(); QVERIFY(!model.connected() && !model.sessionActive());
     }
 
@@ -203,16 +293,16 @@ private slots:
             {GoogleHealth::Status::Missing, -1, false, GoogleHealth::Issue::BaselineUnavailable}}}};
         HealthModel::seedSession(summary);
         HealthModel missing;
-        QCOMPARE(missing.metric(13, false).value("value").toString(), QString::fromUtf8("—"));
-        QVERIFY(missing.metric(13, false).value("detail").toString().contains("baseline not provided"));
+        QCOMPARE(missing.metric(13).value("value").toString(), QString::fromUtf8("—"));
+        QVERIFY(missing.metric(13).value("detail").toString().contains("baseline not provided"));
         summary.metrics[13] = {GoogleHealth::Status::Held, -1, false, GoogleHealth::Issue::TemperatureFields};
         HealthModel::seedSession(summary);
         HealthModel invalid;
-        QVERIFY(invalid.metric(13, false).value("detail").toString().contains("fields failed validation"));
+        QVERIFY(invalid.metric(13).value("detail").toString().contains("fields failed validation"));
         summary.metrics[13] = {GoogleHealth::Status::Available, 10000};
         HealthModel::seedSession(summary);
         HealthModel zero;
-        QCOMPARE(zero.metric(13, false).value("value").toString(), QString::fromUtf8("0.00 °F"));
+        QCOMPARE(zero.metric(13).value("value").toString(), QString::fromUtf8("0.00 °F"));
     }
 
     void multipleTemperaturePresentationIsBoundedAndExplicit() {
@@ -221,7 +311,7 @@ private slots:
         GoogleHealth::Summary summary{QDate(2026, 12, 25), {{13, metric}}};
         HealthModel::seedSession(summary);
         HealthModel model;
-        const auto view = model.metric(13, false);
+        const auto view = model.metric(13);
         QCOMPARE(view.value("value").toString(), QString::fromUtf8("-0.90 °F · 0.45 °F"));
         QVERIFY(view.value("multiple").toBool());
         QVERIFY(view.value("detail").toString().contains("3 daily records"));
@@ -230,17 +320,17 @@ private slots:
         metric.readings = {9900, 9920, 9940, 9960, 9980, 10000}; metric.recordCount = 8; metric.missingBaselines = 2;
         summary.metrics[13] = metric; HealthModel::seedSession(summary);
         HealthModel many;
-        QVERIFY(many.metric(13, false).value("value").toString().contains("+2 more variations"));
-        QVERIFY(!many.metric(13, false).value("value").toString().contains("0.00"));
+        QVERIFY(many.metric(13).value("value").toString().contains("+2 more variations"));
+        QVERIFY(!many.metric(13).value("value").toString().contains("0.00"));
         metric.readings.clear(); summary.metrics[13] = metric; HealthModel::seedSession(summary);
         HealthModel empty;
-        QCOMPARE(empty.metric(13, false).value("value").toString(), QString::fromUtf8("—"));
+        QCOMPARE(empty.metric(13).value("value").toString(), QString::fromUtf8("—"));
     }
 
     void asynchronousRefreshAndDisconnect() {
         Manager manager;
         QUrl auth;
-        NativeAccount account(&manager, [&](const QUrl &url) { auth = url; return true; });
+        TestAccount account(&manager, [&](const QUrl &url) { auth = url; return true; });
         const QDate day(2026, 12, 25);
         GoogleHealth::Summary summary{day, {{0, {GoogleHealth::Status::Available, 7420}}}};
         summary.history.insert(0, {1, 2, 3, 4, 5, 6, 7});
@@ -264,19 +354,18 @@ private slots:
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}");
         client.flush();
         const auto connectAccount = [&] {
-            model.connectGoogle(QUrl::fromLocalFile(client.fileName()));
+            auth.clear(); model.connectGoogle(QUrl::fromLocalFile(client.fileName())); QTRY_VERIFY(auth.isValid());
             QVERIFY(model.busy());
             callback(auth, "code=synthetic");
         };
-        model.setDemo(true);
         connectAccount();
         QTRY_VERIFY(model.connected() && !model.busy() && model.sessionActive());
-        QVERIFY(!model.demo());
-        QCOMPARE(model.metric(0, false).value("value").toString(), QStringLiteral("7420"));
-        QCOMPARE(model.history(0, false).size(), 7);
-        QVERIFY(model.metric(3, false).value("value").toString().contains("LIGHT"));
-        QVERIFY(model.metric(19, false).value("detail").toString().contains("Fetched"));
-        QVERIFY(model.metric(17, false).value("detail").toString().contains("Not available"));
+        QVERIFY(model.metaObject()->indexOfProperty("demo") < 0);
+        QCOMPARE(model.metric(0).value("value").toString(), QStringLiteral("7420"));
+        QCOMPARE(model.history(0).size(), 7);
+        QVERIFY(model.metric(3).value("value").toString().contains("LIGHT"));
+        QVERIFY(model.metric(19).value("detail").toString().contains("Fetched"));
+        QVERIFY(model.metric(17).value("detail").toString().contains("Not available"));
         model.refresh();
         QTRY_VERIFY(!model.busy());
         QVERIFY(reads.load() >= 2);
@@ -307,7 +396,7 @@ private slots:
         QCOMPARE(model.recordDate(), QDate::currentDate().toString(Qt::ISODate));
         QSignalSpy changed(&model, &HealthModel::recordDayChanged);
         model.setRecordDayOffset(-1);
-        model.setRecordDayOffset(2);
+        model.setRecordDayOffset(366);
         QCOMPARE(changed.count(), 0);
         model.setRecordDayOffset(1);
         QCOMPARE(model.recordDate(), QDate::currentDate().addDays(-1).toString(Qt::ISODate));
@@ -322,11 +411,12 @@ private slots:
     void partialRefreshKeepsOnlyExplicitlyStaleSameDayValues() {
         Manager manager;
         QUrl auth;
-        NativeAccount account(&manager, [&](const QUrl &url) { auth = url; return true; });
+        TestAccount account(&manager, [&](const QUrl &url) { auth = url; return true; });
         std::atomic_int mode{0};
         HealthModel model(&account, [&](QDate date, const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
             GoogleHealth::Summary result{date, {}};
             result.elapsedMs = 250;
+            result.range.query = {0, 7, true}; result.range.end = date;
             if (mode.load() == 0) {
                 result.metrics[0] = {GoogleHealth::Status::Available, 1234};
                 result.metrics[2] = {GoogleHealth::Status::Available, 462};
@@ -342,6 +432,8 @@ private slots:
                 result.metrics[2].fetchedAt = result.fetchedAt;
                 result.metrics[13].fetchedAt = result.fetchedAt;
                 result.history[0] = {1, 2, 3, 4, 5, 6, 7};
+                result.range.points = {{date, {GoogleHealth::Status::Available, 1234}}};
+                result.stageTotals = {{"LIGHT", 282}};
                 result.descriptions[3] = "LIGHT 282m";
                 result.descriptions[10] = "23:10 – 07:30";
             } else if (mode.load() == 1) {
@@ -349,6 +441,7 @@ private slots:
                 result.metrics[2] = {GoogleHealth::Status::Held, -1, false, GoogleHealth::Issue::Http, 400};
                 result.metrics[13] = {GoogleHealth::Status::Held, -1, false, GoogleHealth::Issue::Timeout};
                 result.incomplete = true;
+                result.range.issue = GoogleHealth::Issue::Timeout;
                 result.sourceState = GoogleHealth::SourceState::Partial;
                 result.origins = {{"Apple Health", {4}, 1}};
                 result.incompleteHistory.insert(0);
@@ -363,12 +456,14 @@ private slots:
         QVERIFY(client.open());
         client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}");
         client.flush();
-        model.connectGoogle(QUrl::fromLocalFile(client.fileName()));
+        auth.clear(); model.connectGoogle(QUrl::fromLocalFile(client.fileName())); QTRY_VERIFY(auth.isValid());
         callback(auth, "code=synthetic");
         QTRY_VERIFY(model.connected() && !model.busy());
         QVERIFY(model.sessionStatus().contains(QDate::currentDate().toString(Qt::ISODate)));
-        QCOMPARE(model.metric(0, false).value("value").toString(), QStringLiteral("1234"));
-        const auto temperatures = model.metric(13, false).value("value").toString();
+        QCOMPARE(model.metric(0).value("value").toString(), QStringLiteral("1234"));
+        model.openHistory(); QTRY_VERIFY(!model.busy());
+        QVERIFY(!model.rangeRows().isEmpty());
+        const auto temperatures = model.metric(13).value("value").toString();
         QVERIFY(temperatures.contains("0.45"));
         QCOMPARE(model.sourceOrigins().first().toMap().value("label").toString(), QStringLiteral("Fitbit"));
         QCOMPARE(model.sourceSleepRecords().size(), 1);
@@ -379,23 +474,26 @@ private slots:
         QVERIFY(model.sessionStatus().contains("Origins partial"));
         QCOMPARE(model.sourceOrigins().first().toMap().value("label").toString(), QStringLiteral("Apple Health"));
         QVERIFY(model.sourceSleepRecords().isEmpty());
-        QVERIFY(model.metric(2, false).value("detail").toString().contains("Fitbit"));
-        QVERIFY(!model.metric(2, false).value("detail").toString().contains("Apple Health"));
-        QCOMPARE(model.metric(0, false).value("value").toString(), QStringLiteral("1234"));
-        QVERIFY(model.metric(0, false).value("detail").toString().contains("Previous reading"));
-        QVERIFY(model.metric(3, false).value("detail").toString().contains("HTTP 400"));
-        QVERIFY(model.metric(10, false).value("detail").toString().contains("Previous reading"));
-        QCOMPARE(model.metric(13, false).value("value").toString(), temperatures);
-        QVERIFY(model.metric(13, false).value("detail").toString().contains("Previous reading"));
-        QVERIFY(model.metric(13, false).value("detail").toString().contains("2 daily records"));
+        QVERIFY(model.metric(2).value("detail").toString().contains("Fitbit"));
+        QVERIFY(!model.metric(2).value("detail").toString().contains("Apple Health"));
+        QCOMPARE(model.metric(0).value("value").toString(), QStringLiteral("1234"));
+        QVERIFY(model.metric(0).value("detail").toString().contains("Previous reading"));
+        QVERIFY(model.metric(3).value("detail").toString().contains("HTTP 400"));
+        QVERIFY(model.metric(10).value("detail").toString().contains("Previous reading"));
+        QCOMPARE(model.metric(13).value("value").toString(), temperatures);
+        QVERIFY(model.metric(13).value("detail").toString().contains("Previous reading"));
+        QVERIFY(model.metric(13).value("detail").toString().contains("2 daily records"));
         QVERIFY(model.historyStale(0));
-        QCOMPARE(model.history(0, false).size(), 7);
+        QVERIFY(model.rangeStatus().contains("Previous sync"));
+        QVERIFY(!model.rangeRows().isEmpty());
+        QVERIFY(!model.sleepSegments().isEmpty());
+        QCOMPARE(model.history(0).size(), 7);
         mode.store(2);
         model.refresh();
         QTRY_VERIFY(!model.busy());
-        QCOMPARE(model.metric(0, false).value("value").toString(), QString::fromUtf8("—"));
-        QCOMPARE(model.metric(13, false).value("value").toString(), QString::fromUtf8("—"));
-        QVERIFY(model.history(0, false).isEmpty());
+        QCOMPARE(model.metric(0).value("value").toString(), QString::fromUtf8("—"));
+        QCOMPARE(model.metric(13).value("value").toString(), QString::fromUtf8("—"));
+        QVERIFY(model.history(0).isEmpty());
         mode.store(0);
         model.refresh();
         QTRY_VERIFY(!model.busy());
@@ -403,9 +501,9 @@ private slots:
         model.setRecordDayOffset(1);
         QTRY_VERIFY(!model.busy());
         QVERIFY(model.sessionStatus().contains(QDate::currentDate().addDays(-1).toString(Qt::ISODate)));
-        QCOMPARE(model.metric(0, false).value("value").toString(), QString::fromUtf8("—"));
+        QCOMPARE(model.metric(0).value("value").toString(), QString::fromUtf8("—"));
         QVERIFY(!model.historyStale(0));
-        QCOMPARE(model.metric(13, false).value("value").toString(), QString::fromUtf8("—"));
+        QCOMPARE(model.metric(13).value("value").toString(), QString::fromUtf8("—"));
         model.clearSession();
         QVERIFY(!model.sessionActive());
     }
@@ -435,16 +533,14 @@ private slots:
         QVERIFY(model.sourceSleepRecords().first().toMap().value("selected").toBool());
         QVERIFY(model.sourceSleepNote().contains("not added together"));
         QVERIFY(model.sourceSleepNote().contains("4 more"));
-        QVERIFY(model.metric(2, false).value("detail").toString().contains("Apple Health"));
-        QVERIFY(!model.metric(2, false).value("detail").toString().contains("all sources"));
-        QVERIFY(model.metric(3, false).value("detail").toString().contains("Apple Health"));
+        QVERIFY(model.metric(2).value("detail").toString().contains("Apple Health"));
+        QVERIFY(!model.metric(2).value("detail").toString().contains("all sources"));
+        QVERIFY(model.metric(3).value("detail").toString().contains("Apple Health"));
         QSignalSpy changed(&model, &HealthModel::sessionChanged);
-        model.setDemo(true);
-        QVERIFY(model.sourceNote().contains("synthetic"));
-        QVERIFY(model.sourceOrigins().isEmpty() && model.sourceSleepRecords().isEmpty());
-        QVERIFY(model.sourceSleepNote().isEmpty());
-        model.setDemo(false);
-        QCOMPARE(changed.count(), 2);
+        QVERIFY(model.metaObject()->indexOfProperty("demo") < 0);
+        QVERIFY(!model.sourceOrigins().isEmpty() && !model.sourceSleepRecords().isEmpty());
+        QVERIFY(!model.sourceSleepNote().isEmpty());
+        QCOMPARE(changed.count(), 0);
         QCOMPARE(model.sourceOrigins().size(), 2);
         model.setRecordDayOffset(1);
         QVERIFY(model.sourceOrigins().isEmpty() && model.sourceSleepRecords().isEmpty());
@@ -462,10 +558,29 @@ private slots:
         }
         summary.metrics[2].origin.clear();
         HealthModel::seedSession(summary); HealthModel unknown;
-        QVERIFY(unknown.metric(3, false).value("detail").toString().contains("origin not reported"));
+        QVERIFY(unknown.metric(3).value("detail").toString().contains("origin not reported"));
     }
 
-    void selectedWidgetsAndDemo() {
+    void expiredAccessRenewsOnceWithoutBrowser() {
+        Manager manager; QUrl auth; int browsers = 0; std::atomic_int reads{0};
+        TestAccount account(&manager, [&](const QUrl &url) { auth = url; ++browsers; return true; });
+        HealthModel model(&account, [&](QDate date, const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
+            const auto attempt = ++reads;
+            GoogleHealth::Summary summary{date, {}};
+            if (attempt == 1) summary.metrics[0] = {GoogleHealth::Status::Denied, -1, false, GoogleHealth::Issue::Http, 401};
+            else summary.metrics[0] = {GoogleHealth::Status::Available, 10};
+            return summary;
+        });
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write("{\"installed\":{\"client_id\":\"synthetic.apps.googleusercontent.com\"}}"); client.flush();
+        model.connectGoogle(QUrl::fromLocalFile(client.fileName())); QTRY_VERIFY(auth.isValid());
+        callback(auth, "code=synthetic"); QTRY_VERIFY(model.sessionActive() && !model.busy());
+        QCOMPARE(reads.load(), 2); QCOMPARE(browsers, 1); QCOMPARE(manager.calls, 2);
+        QCOMPARE(model.metric(0).value("value").toString(), QStringLiteral("10"));
+        QVERIFY(account.remembered());
+    }
+
+    void selectedWidgetsAndLiveOnlyData() {
         HealthModel model;
         QVERIFY(model.saveWidgets({19, 3, 4, 0}));
         QVERIFY(!model.saveWidgets({0, 0, 1, 2}));
@@ -475,17 +590,21 @@ private slots:
         QCOMPARE(model.dashboardSlots(), QVariantList({19, 3, 4, 0}));
         model.resetWidgets();
         QCOMPARE(model.dashboardSlots(), QVariantList({0, 1, 3, 5}));
-        QSignalSpy changed(&model, &HealthModel::demoChanged);
-        model.setDemo(true);
-        model.setDemo(true);
-        QCOMPARE(changed.count(), 1);
-        QCOMPARE(model.metric(0, true).value("value").toString(), QStringLiteral("7,420"));
-        QCOMPARE(model.history(0, true).size(), 7);
-        QCOMPARE(model.sleepSegments(true).size(), 6);
-        model.setDemo(false);
-        QVERIFY(model.history(0, model.demo()).isEmpty());
+        QVERIFY(model.metaObject()->indexOfProperty("demo") < 0);
+        QCOMPARE(model.metric(0).value("value").toString(), QString::fromUtf8("—"));
+        QVERIFY(model.history(0).isEmpty());
+        QVERIFY(model.sleepSegments().isEmpty());
+        QVERIFY(model.history(0).isEmpty());
     }
 };
 
-QTEST_GUILESS_MAIN(ModelTest)
+int main(int argc, char **argv) {
+    QTemporaryDir config;
+    if (!config.isValid()) return 2;
+    qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
+    QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication app(argc, argv);
+    ModelTest test;
+    return QTest::qExec(&test, argc, argv);
+}
 #include "model_test.moc"

@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "GoogleHealth.h"
 #include "GoogleSources.h"
+#include "GoogleHistory.h"
+#include "GoogleTransport.h"
+#include <QTcpServer>
+#include <QTcpSocket>
 #include "Core.h"
 #include <QUrlQuery>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QNetworkProxy>
 #include <QTimer>
 #include <QElapsedTimer>
 #include <QtTest>
@@ -75,7 +80,7 @@ Summary origins(const QMap<int, QJsonArray> &rows, const Sources::Context &conte
 
 class FakeReply : public QNetworkReply {
 public:
-    FakeReply(const QNetworkRequest &request, QByteArray payload, int status, QObject *parent, int delay = 0, bool transportError = false)
+    FakeReply(const QNetworkRequest &request, QByteArray payload, int status, QObject *parent, int delay = 0, bool transportError = false, bool closedFinish = false, bool closeBeforeReady = false)
         : QNetworkReply(parent), data(std::move(payload)) {
         setRequest(request);
         setUrl(request.url());
@@ -85,17 +90,21 @@ public:
             setError(QNetworkReply::ContentAccessDenied, QStringLiteral("synthetic"));
         else if (transportError)
             setError(QNetworkReply::ConnectionRefusedError, QStringLiteral("synthetic"));
-        QTimer::singleShot(delay, this, [this] {
+        QTimer::singleShot(delay, this, [this, closedFinish, closeBeforeReady] {
             if (isFinished())
                 return;
+            if (closedFinish && closeBeforeReady) QIODevice::close();
             emit readyRead();
             if (!isFinished()) {
+                if (closedFinish) QIODevice::close();
                 setFinished(true);
                 emit finished();
             }
         });
     }
     void abort() override {
+        if (isFinished()) return;
+        QIODevice::close();
         setError(QNetworkReply::OperationCanceledError, QStringLiteral("synthetic"));
         setFinished(true);
         emit finished();
@@ -123,6 +132,8 @@ public:
     int active = 0;
     int peak = 0;
     bool transportError = false;
+    bool closedFinish = false;
+    bool closeBeforeReady = false;
     QByteArray payload = "{}";
     std::function<Response(const QNetworkRequest &, const QByteArray &)> handler;
 protected:
@@ -135,7 +146,7 @@ protected:
         Q_ASSERT(operation == (outgoing ? PostOperation : GetOperation));
         const auto response = handler ? handler(request, outgoing ? outgoing->readAll() : QByteArray{})
                                       : Response{calls == denyAt ? 401 : status, payload};
-        auto *reply = new FakeReply(request, response.body, response.status, this, delay, transportError);
+        auto *reply = new FakeReply(request, response.body, response.status, this, delay, transportError, closedFinish, closeBeforeReady);
         ++active;
         peak = qMax(peak, active);
         connect(reply, &QNetworkReply::finished, this, [this] { --active; });
@@ -147,6 +158,100 @@ protected:
 class GoogleHealthTest : public QObject {
     Q_OBJECT
 private slots:
+    void init() { QTest::failOnWarning(QRegularExpression("QIODevice::read.*device not open")); }
+
+    void realHttpReplyAbortIsQuiet_data() {
+        QTest::addColumn<int>("scenario");
+        QTest::newRow("deadline") << 0;
+        QTest::newRow("cancellation") << 1;
+        QTest::newRow("oversized-stream") << 2;
+    }
+
+    void realHttpReplyAbortIsQuiet() {
+        QFETCH(int, scenario);
+        QTcpServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            while (server.hasPendingConnections()) {
+                auto *socket = server.nextPendingConnection();
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+                if (scenario == 2) {
+                    const QByteArray body(512 * 1024 + 1, 'x');
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                }
+            }
+        });
+        QNetworkAccessManager manager; manager.setProxy(QNetworkProxy::NoProxy);
+        QElapsedTimer clock; clock.start();
+        Transport transport(manager, "synthetic.local.token", [&] { return scenario == 1 && clock.elapsed() >= 5; }, {scenario == 0 ? 20 : 1000, 2000});
+        const auto result = transport.fetch({QUrl(QStringLiteral("http://127.0.0.1:%1/synthetic").arg(server.serverPort())), {}});
+        const auto expected = scenario == 0 ? Issue::Timeout : scenario == 1 ? Issue::Cancelled : Issue::InvalidResponse;
+        QCOMPARE(result.issue, expected); QVERIFY(result.body.isEmpty()); QVERIFY(clock.elapsed() < 1800);
+    }
+
+    void closedSuccessfulReplyIsHeldWithoutWarning() {
+        for (bool before : {false, true}) {
+            FakeManager manager; manager.closedFinish = true; manager.closeBeforeReady = before; manager.payload = "{\"dataPoints\":[]}";
+            const auto result = fetchSession(Day, "synthetic.token", manager);
+            QCOMPARE(result.metrics.value(0).status, Status::Held);
+            QCOMPARE(result.metrics.value(0).issue, Issue::Network);
+            QVERIFY(manager.peak <= 3 && manager.active == 0);
+        }
+    }
+
+    void historySharesTransportCacheAndBoundedConcurrency() {
+        FakeManager cached;
+        cached.handler = [](const QNetworkRequest &request, const QByteArray &body) {
+            return body.isEmpty() ? sleepRows({}) : rollup({});
+        };
+        const auto seven = fetchSession(Day, "synthetic.token", cached, {}, {}, {0, 7, true});
+        QCOMPARE(cached.calls, 23); QCOMPARE(seven.range.points.size(), 7);
+        QVERIFY(seven.range.issue == Issue::None); QVERIFY(cached.peak <= 3);
+        FakeManager longRange;
+        longRange.handler = cached.handler;
+        const auto ninety = fetchSession(Day, "synthetic.token", longRange, {}, {}, {1, 90, true});
+        QCOMPARE(longRange.calls, 30); QCOMPARE(ninety.range.points.size(), 90);
+        QVERIFY(ninety.range.issue == Issue::None); QVERIFY(longRange.peak <= 3);
+        FakeManager invalid;
+        fetchSession(Day, "synthetic.token", invalid, {}, {}, {3, 90, true});
+        QCOMPARE(invalid.calls, 0);
+    }
+
+    void historyFailurePreservesGoodDailyDataAndDenialClearsAll() {
+        for (const int status : {500, 401, 403}) {
+            FakeManager manager;
+            manager.handler = [status](const QNetworkRequest &, const QByteArray &body) {
+                if (body.isEmpty()) return sleepRows({});
+                const auto obj = QJsonDocument::fromJson(body).object();
+                const auto start = obj.value("range").toObject().value("start").toObject().value("date").toObject();
+                const auto end = obj.value("range").toObject().value("end").toObject().value("date").toObject();
+                if (start != civil(Day).value("date").toObject() && end != civil(Day.addDays(1)).value("date").toObject())
+                    return Response{status, "{}"};
+                return rollup({bucket("steps", "countSum", "1234")});
+            };
+            const auto summary = fetchSession(Day, "synthetic.token", manager, {}, {}, {1, 90, true});
+            if (status == 500) {
+                QVERIFY(summary.metrics.value(0).status == Status::Available);
+                QVERIFY(summary.range.issue == Issue::Http); QVERIFY(summary.range.points.isEmpty());
+            } else {
+                QVERIFY(summary.metrics.value(0).status == Status::Denied);
+                QVERIFY(summary.range.points.isEmpty() && summary.history.isEmpty());
+                QVERIFY(summary.origins.isEmpty() && summary.stageTotals.isEmpty());
+            }
+        }
+    }
+
+    void historyUsesSameCancellationAndTotalDeadline() {
+        FakeManager manager;
+        manager.delay = 10;
+        manager.handler = [](const QNetworkRequest &, const QByteArray &body) { return body.isEmpty() ? sleepRows({}) : rollup({}); };
+        const auto summary = fetchSession(Day, "synthetic.token", manager, {}, {100, 30}, {1, 90, true});
+        QVERIFY(summary.elapsedMs < 500);
+        QVERIFY(summary.range.issue == Issue::TimeLimit || summary.range.issue == Issue::Timeout);
+        FakeManager cancelled;
+        const auto stopped = fetchSession(Day, "synthetic.token", cancelled, [] { return true; }, {}, {1, 90, true});
+        QCOMPARE(cancelled.calls, 0); QVERIFY(stopped.range.issue == Issue::Cancelled);
+    }
+
     void requestsAreReadOnly() {
         for (int id : {0, 1, 7}) {
             const auto plan = request(id, Day);

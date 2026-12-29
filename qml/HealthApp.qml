@@ -7,10 +7,11 @@ import Sable.Health
 Item {
     id: root
     objectName: "healthApp"
-    property string appearance: "System"
+    property string appearance: HealthModel.appearance
     property string page: "Dashboard"
     readonly property string pageTitle: googleClient.visible ? qsTr("Connect Google Health") : page
     property var draftWidgets: [0, 1, 3, 5]
+    property var draftStyles: [1, 0, 1, 0]
     property string selectionMessage: ""
     readonly property bool dark: appearance === "Dark" ||
         (appearance === "System" && systemColors.window.r < 0.5)
@@ -19,10 +20,10 @@ Item {
     readonly property color inkColor: dark ? "#FFFFFF" : "#12171C"
     readonly property color secondaryColor: dark ? "#A6A6A6" : "#515B66"
     readonly property color accentColor: dark ? "#2E9BD6" : "#1A6FA0"
-    readonly property var smokeMetric: HealthModel.metric(0, HealthModel.demo, HealthModel.sessionActive)
+    readonly property var smokeMetric: HealthModel.metric(0, HealthModel.sessionActive)
     readonly property var primaryPages: ["Dashboard", "Sleep", "Move", "Vitals", "Trends"]
     readonly property var detailIds: page === "Sleep" ? [2, 3, 10, 11] :
-        page === "Move" ? [0, 6, 7, 8, 9, 14] :
+        page === "Move" ? [0, 6, 7, 8, 9] :
         page === "Vitals" ? [1, 4, 5, 11, 12, 13, 15] : []
 
     function openPage(name) {
@@ -30,8 +31,11 @@ Item {
         if (name === "Settings") {
             const saved = HealthModel.dashboardSlots
             draftWidgets = [saved[0], saved[1], saved[2], saved[3]]
+            const styles = HealthModel.dashboardStyles
+            draftStyles = [styles[0], styles[1], styles[2], styles[3]]
             selectionMessage = ""
         }
+        if (name === "History") HealthModel.openHistory()
         page = name
         scroll.contentY = 0
     }
@@ -40,7 +44,25 @@ Item {
         const next = draftWidgets.slice()
         next[slot] = id
         draftWidgets = next
+        const styles = draftStyles.slice()
+        styles[slot] = 0
+        draftStyles = styles
         selectionMessage = ""
+    }
+
+    function chooseStyle(slot, style) {
+        const next = draftStyles.slice(); next[slot] = style; draftStyles = next
+        selectionMessage = ""
+    }
+
+    function moveWidget(slot, direction) {
+        const other = slot + direction
+        if (other < 0 || other >= 4) return
+        const widgets = draftWidgets.slice(), styles = draftStyles.slice()
+        const id = widgets[slot], style = styles[slot]
+        widgets[slot] = widgets[other]; styles[slot] = styles[other]
+        widgets[other] = id; styles[other] = style
+        draftWidgets = widgets; draftStyles = styles; selectionMessage = ""
     }
 
     function openGoogleClient() {
@@ -53,13 +75,17 @@ Item {
             googleClient.visible = false
             return true
         }
+        if (historyView.closeDropdown()) return true
         for (let i = 0; i < widgetPickers.count; ++i) {
-            const picker = widgetPickers.itemAt(i)
+            const row = widgetPickers.itemAt(i)
+            const picker = row ? row.selector : null
             if (picker && picker.popup.visible) {
                 picker.popup.close()
                 return true
             }
         }
+        if (page === "History") { openPage("Trends"); return true }
+        if (page === "Help") { page = "Settings"; scroll.contentY = 0; return true }
         if (page === "Dashboard")
             return false
         openPage("Dashboard")
@@ -82,24 +108,19 @@ Item {
             scroll.contentY = Math.max(0, Math.min(bottom - scroll.height, scroll.contentHeight - scroll.height))
     }
 
-    // Invoked only by the standalone smoke harness, with synthetic data.
+    // Navigation smoke check only; never authorizes or creates readings.
     function smokeStep(step) {
-        if (step === 0) {
-            HealthModel.demo = false
-            openPage("Dashboard")
-            return smokeMetric.value === "—"
-        }
-        if (step === 1)
-            HealthModel.demo = true
-        const pages = ["Dashboard", "Dashboard", "Sleep", "Move", "Vitals", "Trends", "Sources", "Settings"]
-        if (step < 1 || step >= pages.length)
-            return false
+        const pages = ["Dashboard", "Dashboard", "Sleep", "Move", "Vitals", "Trends", "Sources", "Settings", "History", "Help"]
+        if (step < 0 || step >= pages.length) return false
         openPage(pages[step])
-        if (step === 6) {
-            openGoogleClient()
-            return googleClient.visible && clientPath.text.length > 0 && HealthModel.demo
-        }
-        return page === pages[step] && HealthModel.demo
+        if (step === 6) { openGoogleClient(); return googleClient.visible && clientPath.text.length > 0 }
+        return page === pages[step]
+    }
+
+    function connectAccount() {
+        if (HealthModel.remembered) HealthModel.reconnect()
+        else if (HealthModel.clientAvailable) HealthModel.connectGooglePath(HealthModel.defaultGoogleClientPath)
+        else openGoogleClient()
     }
 
     SystemPalette { id: systemColors }
@@ -165,17 +186,49 @@ Item {
             anchors.top: header.bottom
             anchors.topMargin: 7
             width: frame.width
-            text: HealthModel.demo ? qsTr("Demo · synthetic data only") : HealthModel.sessionStatus
+            text: HealthModel.sessionStatus
             color: root.secondaryColor
             font.bold: root.page === "Sources"
             wrapMode: Text.WordWrap
             Accessible.description: text
         }
 
+        Row {
+            id: dayToolbar
+            objectName: "dayToolbar"
+            anchors.top: status.bottom
+            anchors.topMargin: 7
+            width: frame.width
+            height: visible ? 48 : 0
+            visible: root.primaryPages.indexOf(root.page) >= 0
+            spacing: 6
+            Repeater {
+                model: [qsTr("Today"), qsTr("Yesterday")]
+                ActionButton {
+                    required property string modelData
+                    required property int index
+                    objectName: "quickDay" + index
+                    width: Math.max(48, (dayToolbar.width - 12) / 3)
+                    text: modelData
+                    ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                    selected: HealthModel.recordDayOffset === index
+                    onClicked: HealthModel.recordDayOffset = index
+                }
+            }
+            ActionButton {
+                objectName: "quickSync"
+                width: Math.max(48, (dayToolbar.width - 12) / 3)
+                text: HealthModel.busy ? qsTr("Syncing…") : qsTr("Sync now")
+                enabled: !HealthModel.busy && (HealthModel.connected || HealthModel.remembered)
+                ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                onClicked: HealthModel.connected ? HealthModel.refresh() : HealthModel.reconnect()
+            }
+        }
+
         Flickable {
             id: scroll
             objectName: "pageScroll"
-            anchors.top: status.bottom
+            anchors.top: dayToolbar.bottom
             anchors.topMargin: 7
             anchors.bottom: navigation.top
             anchors.bottomMargin: 7
@@ -200,6 +253,36 @@ Item {
                     color: root.inkColor
                 }
 
+                Rectangle {
+                    objectName: "connectionWelcome"
+                    visible: root.page === "Dashboard" && !HealthModel.sessionActive
+                    width: pageBody.width
+                    radius: 12; color: root.surfaceColor
+                    implicitHeight: welcomeColumn.implicitHeight + 24
+                    Column {
+                        id: welcomeColumn
+                        x: 12; y: 12; width: parent.width - 24; spacing: 10
+                        Label {
+                            width: parent.width
+                            text: HealthModel.busy ? qsTr("Loading your Google Health records") : qsTr("Your health, in one place")
+                            font.pixelSize: 20; font.bold: true; color: root.inkColor; wrapMode: Text.WordWrap
+                        }
+                        Label {
+                            width: parent.width
+                            text: qsTr("Activity, sleep and heart metrics from Google Health. One approval connects this phone; records stay live and sources stay visible.")
+                            color: root.secondaryColor; wrapMode: Text.WordWrap
+                        }
+                        ActionButton {
+                            objectName: "welcomeConnect"
+                            visible: !HealthModel.connected
+                            enabled: !HealthModel.busy
+                            text: HealthModel.remembered ? qsTr("Retry connection") : qsTr("Connect Google Health")
+                            ink: root.inkColor; surface: root.backgroundColor; accent: root.accentColor
+                            onClicked: root.connectAccount()
+                        }
+                    }
+                }
+
                 Flow {
                     id: dashboard
                     visible: root.page === "Dashboard"
@@ -212,7 +295,7 @@ Item {
                             required property int index
                             required property var modelData
                             metricId: modelData
-                            demo: HealthModel.demo
+                            showGraph: HealthModel.dashboardStyles[index] === 1
                             ink: root.inkColor
                             secondary: root.secondaryColor
                             surface: root.surfaceColor
@@ -222,6 +305,28 @@ Item {
                     }
                 }
 
+                ActionButton {
+                    objectName: "exploreHistoryButton"
+                    visible: root.page === "Trends"
+                    text: qsTr("Explore history")
+                    ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                    onClicked: root.openPage("History")
+                }
+                HistoryScreen {
+                    id: historyView
+                    visible: root.page === "History"
+                    width: pageBody.width
+                    ink: root.inkColor; secondary: root.secondaryColor
+                    surface: root.surfaceColor; accent: root.accentColor
+                }
+                Label {
+                    objectName: "helpText"
+                    visible: root.page === "Help"
+                    width: pageBody.width
+                    text: qsTr("Connect Google Health in Sources, then use Sync now. History is in Trends → Explore history.\n\nUse Tab or arrow navigation to move focus, and Enter/Space to activate a control. Back closes a dropdown first, then returns to the previous screen.\n\nYour Google connection is kept in the system keyring. Approve once, then reopen the app to refresh your live records automatically. Google can require a new approval after access expires or is revoked. Disconnect forgets this connection. Health records are not saved offline.\n\nMissing readings stay missing. Google-reported platform names do not independently identify a wearable. Sable Health is a wellness viewer, not medical advice.")
+                    wrapMode: Text.Wrap
+                    color: root.inkColor
+                }
                 Flow {
                     id: details
                     objectName: "detailCards"
@@ -234,7 +339,6 @@ Item {
                         delegate: MetricCard {
                             required property var modelData
                             metricId: modelData
-                            demo: HealthModel.demo
                             ink: root.inkColor
                             secondary: root.secondaryColor
                             surface: root.surfaceColor
@@ -248,7 +352,6 @@ Item {
                     objectName: "stepsHistory"
                     visible: root.page === "Move" || root.page === "Trends"
                     series: 0
-                    demo: HealthModel.demo
                     accent: root.accentColor
                     surface: root.surfaceColor
                     ink: root.inkColor
@@ -260,7 +363,6 @@ Item {
                     objectName: "restingHistory"
                     visible: root.page === "Vitals" || root.page === "Trends"
                     series: 1
-                    demo: HealthModel.demo
                     accent: root.accentColor
                     surface: root.surfaceColor
                     ink: root.inkColor
@@ -293,7 +395,7 @@ Item {
                         }
                         Label {
                             width: sourceColumn.width
-                            text: qsTr("Reads activity, heart metrics and sleep. Google controls consent. Your session is kept only until you close the app.")
+                            text: qsTr("Approve Google once. Your connection is remembered securely by the system keyring; live health records refresh when you reopen the app.")
                             color: root.secondaryColor
                             wrapMode: Text.WordWrap
                         }
@@ -326,12 +428,12 @@ Item {
                             id: connectGoogleButton
                             objectName: "connectGoogleButton"
                             visible: !HealthModel.connected && !googleClient.visible
-                            text: HealthModel.busy ? qsTr("Connecting…") : qsTr("Connect Google Health")
+                            text: HealthModel.busy ? qsTr("Connecting…") : HealthModel.remembered ? qsTr("Retry connection") : qsTr("Connect Google Health")
                             enabled: !HealthModel.busy
                             ink: root.inkColor
                             surface: root.surfaceColor
                             accent: root.accentColor
-                            onClicked: root.openGoogleClient()
+                            onClicked: root.connectAccount()
                         }
                         Column {
                             id: googleClient
@@ -400,7 +502,7 @@ Item {
                             onClicked: HealthModel.refresh()
                         }
                         ActionButton {
-                            visible: HealthModel.connected || HealthModel.sessionActive || HealthModel.busy
+                            visible: HealthModel.connected || HealthModel.remembered || HealthModel.sessionActive || HealthModel.busy
                             text: qsTr("Disconnect")
                             ink: root.inkColor
                             surface: root.surfaceColor
@@ -408,7 +510,7 @@ Item {
                             onClicked: HealthModel.clearSession()
                         }
                         Label {
-                            visible: HealthModel.sessionActive && !HealthModel.demo
+                            visible: HealthModel.sessionActive
                             text: qsTr("Google-reported record origins")
                             width: parent.width
                             wrapMode: Text.WordWrap
@@ -417,7 +519,7 @@ Item {
                         }
                         Label {
                             objectName: "sourceNote"
-                            visible: HealthModel.sessionActive && !HealthModel.demo
+                            visible: HealthModel.sessionActive
                             text: HealthModel.sourceNote
                             textFormat: Text.PlainText
                             width: parent.width
@@ -425,7 +527,7 @@ Item {
                             color: root.secondaryColor
                         }
                         Repeater {
-                            model: HealthModel.demo ? [] : HealthModel.sourceOrigins
+                            model: HealthModel.sourceOrigins
                             delegate: OriginCard {
                                 required property var modelData
                                 required property int index
@@ -440,7 +542,7 @@ Item {
                             }
                         }
                         Label {
-                            visible: HealthModel.sessionActive && !HealthModel.demo
+                            visible: HealthModel.sessionActive
                             text: qsTr("Names are reported by Google. Record counts are not device counts. Combined summaries may not identify a device.")
                             width: parent.width
                             wrapMode: Text.WordWrap
@@ -451,7 +553,7 @@ Item {
 
                 Column {
                     id: sleepOrigins
-                    visible: root.page === "Sleep" && HealthModel.sessionActive && !HealthModel.demo
+                    visible: root.page === "Sleep" && HealthModel.sessionActive
                     width: pageBody.width
                     spacing: 7
                     Label {
@@ -469,7 +571,7 @@ Item {
                         color: root.secondaryColor
                     }
                     Repeater {
-                        model: HealthModel.demo ? [] : HealthModel.sourceSleepRecords
+                        model: HealthModel.sourceSleepRecords
                         delegate: OriginCard {
                             required property var modelData
                             required property int index
@@ -485,53 +587,7 @@ Item {
                     }
                 }
 
-                Column {
-                    visible: root.page === "Move"
-                    width: pageBody.width
-                    spacing: 7
-                    Label {
-                        width: parent.width
-                        text: qsTr("Illustrative heart-rate bands")
-                        color: root.inkColor
-                        font.bold: true
-                        wrapMode: Text.WordWrap
-                    }
-                    Label {
-                        width: parent.width
-                        text: qsTr("Enter your own maximum and optional resting rate. These bands explain a calculation; they are not a personalized exercise prescription.")
-                        color: root.secondaryColor
-                        wrapMode: Text.WordWrap
-                    }
-                    SpinBox {
-                        id: maximumRate
-                        objectName: "maximumRate"
-                        from: 0
-                        to: 300
-                        value: 0
-                        editable: true
-                        height: Math.max(48, implicitHeight)
-                        Accessible.name: qsTr("Maximum heart rate; zero means not supplied")
-                    }
-                    SpinBox {
-                        id: restingRate
-                        objectName: "restingRate"
-                        from: 0
-                        to: 299
-                        value: 0
-                        editable: true
-                        height: Math.max(48, implicitHeight)
-                        Accessible.name: qsTr("Resting heart rate; zero uses percent maximum")
-                    }
-                    Repeater {
-                        model: HealthModel.heartRateZones(maximumRate.value, restingRate.value)
-                        delegate: Label {
-                            required property var modelData
-                            width: pageBody.width
-                            color: root.inkColor
-                            text: modelData.lower.toFixed(1) + " – " + modelData.upper.toFixed(1) + " bpm"
-                        }
-                    }
-                }
+
 
                 Column {
                     id: settings
@@ -557,38 +613,8 @@ Item {
                                 accent: root.accentColor
                                 selected: root.appearance === modelData
                                 width: Math.floor((appearanceRow.width - 2 * appearanceRow.spacing) / 3)
-                                onClicked: root.appearance = modelData
+                                onClicked: HealthModel.appearance = modelData
                             }
-                        }
-                    }
-
-                    Label {
-                        text: qsTr("Data mode")
-                        color: root.inkColor
-                        font.bold: true
-                    }
-                    Row {
-                        id: dataRow
-                        width: settings.width
-                        spacing: 5
-                        ActionButton {
-                            text: HealthModel.sessionActive ? qsTr("Google Health") : qsTr("No records")
-                            ink: root.inkColor
-                            surface: root.surfaceColor
-                            accent: root.accentColor
-                            selected: !HealthModel.demo
-                            width: Math.floor((dataRow.width - dataRow.spacing) / 2)
-                            onClicked: HealthModel.demo = false
-                        }
-                        ActionButton {
-                            text: qsTr("Demo")
-                            objectName: "demoButton"
-                            ink: root.inkColor
-                            surface: root.surfaceColor
-                            accent: root.accentColor
-                            selected: HealthModel.demo
-                            width: Math.floor((dataRow.width - dataRow.spacing) / 2)
-                            onClicked: HealthModel.demo = true
                         }
                     }
 
@@ -602,16 +628,68 @@ Item {
                     Repeater {
                         id: widgetPickers
                         model: 4
-                        delegate: ComboBox {
-                            id: picker
+                        delegate: Column {
+                            id: slot
                             required property int index
-                            objectName: "dashboardPicker" + index
+                            property alias selector: picker
                             width: settings.width
-                            height: Math.max(48, implicitHeight)
-                            model: HealthModel.catalog
-                            currentIndex: root.draftWidgets[index]
-                            Accessible.name: qsTr("Dashboard slot %1").arg(index + 1)
-                            onActivated: function(choice) { root.selectWidget(index, choice) }
+                            spacing: 5
+                            Row {
+                                id: choice
+                                width: slot.width
+                                spacing: 4
+                                ComboBox {
+                                    id: picker
+                                    objectName: "dashboardPicker" + slot.index
+                                    width: Math.max(48, choice.width - 104)
+                                    height: Math.max(48, implicitHeight)
+                                    model: HealthModel.catalog
+                                    currentIndex: root.draftWidgets[slot.index]
+                                    Accessible.name: qsTr("Dashboard slot %1").arg(slot.index + 1)
+                                    onActivated: function(id) { root.selectWidget(slot.index, id) }
+                                }
+                                ActionButton {
+                                    objectName: "moveWidgetUp" + slot.index
+                                    text: "↑"; width: 48
+                                    enabled: slot.index > 0
+                                    Accessible.name: qsTr("Move slot %1 up").arg(slot.index + 1)
+                                    ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                                    onClicked: root.moveWidget(slot.index, -1)
+                                }
+                                ActionButton {
+                                    objectName: "moveWidgetDown" + slot.index
+                                    text: "↓"; width: 48
+                                    enabled: slot.index < 3
+                                    Accessible.name: qsTr("Move slot %1 down").arg(slot.index + 1)
+                                    ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                                    onClicked: root.moveWidget(slot.index, 1)
+                                }
+                            }
+                            Label {
+                                width: slot.width
+                                text: HealthModel.catalog[root.draftWidgets[slot.index]] + " · " + HealthModel.widgetAvailability(root.draftWidgets[slot.index])
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                color: root.secondaryColor
+                            }
+                            Row {
+                                visible: HealthModel.visualSupported(root.draftWidgets[slot.index])
+                                spacing: 5
+                                ActionButton {
+                                    objectName: "widgetText" + slot.index
+                                    text: qsTr("Text")
+                                    selected: root.draftStyles[slot.index] === 0
+                                    ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                                    onClicked: root.chooseStyle(slot.index, 0)
+                                }
+                                ActionButton {
+                                    objectName: "widgetVisual" + slot.index
+                                    text: qsTr("Visual")
+                                    selected: root.draftStyles[slot.index] === 1
+                                    ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                                    onClicked: root.chooseStyle(slot.index, 1)
+                                }
+                            }
                         }
                     }
                     Label {
@@ -633,6 +711,7 @@ Item {
                             width: Math.floor((saveRow.width - 2 * saveRow.spacing) / 3)
                             onClicked: {
                                 root.draftWidgets = [0, 1, 3, 5]
+                                root.draftStyles = [1, 0, 1, 0]
                                 root.selectionMessage = ""
                             }
                         }
@@ -653,18 +732,24 @@ Item {
                             selected: true
                             width: Math.floor((saveRow.width - 2 * saveRow.spacing) / 3)
                             onClicked: {
-                                if (HealthModel.saveWidgets(root.draftWidgets))
+                                if (HealthModel.saveLayout(root.draftWidgets, root.draftStyles))
                                     root.openPage("Dashboard")
                                 else
-                                    root.selectionMessage = qsTr("Choose four different widgets.")
+                                    root.selectionMessage = HealthModel.preferencesStatus
                             }
                         }
                     }
                     Label {
                         width: settings.width
-                        text: qsTr("US units · Preview preferences reset when the app closes. No health records, account tokens or preferences are saved.")
+                        text: HealthModel.preferencesStatus.length ? HealthModel.preferencesStatus : qsTr("US units · Your theme and dashboard layout are saved. The system keyring remembers your Google connection. Health records are reloaded live, with no offline cache.")
                         color: root.secondaryColor
                         wrapMode: Text.WordWrap
+                    }
+                    ActionButton {
+                        objectName: "helpButton"
+                        text: qsTr("Help")
+                        ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                        onClicked: root.openPage("Help")
                     }
                 }
             }

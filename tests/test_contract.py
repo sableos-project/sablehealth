@@ -27,7 +27,7 @@ class ContractTest(unittest.TestCase):
             candidate = Path(folder)
             for relative in (
                 "manifest.json", "core/Cargo.toml", "core/Cargo.lock",
-                "core/src/lib.rs", "core/src/summary.rs", "core/src/provider.rs", "core/src/provenance.rs", "src/Core.h", "src/HealthModel.h",
+                "core/src/lib.rs", "core/src/summary.rs", "core/src/provider.rs", "core/src/provenance.rs", "core/src/history.rs", "src/Core.h", "src/HealthModel.h",
                 "qml/HealthApp.qml", "sonar-project.properties",
                 json.loads((ROOT / "manifest.json").read_text())["icon"],
             ):
@@ -65,10 +65,10 @@ class ContractTest(unittest.TestCase):
     def test_source_and_identity_boundaries(self):
         cases = (
             ("src/Core.h", lambda s: s.replace("sh_widget_count", "sh_wrong_count"), "ABI symbol set"),
-            ("core/src/lib.rs", lambda s: s.replace("static WIDGETS: [Widget; 20]", "static WIDGETS: [Widget; 21]"), "catalog"),
+            ("core/src/lib.rs", lambda s: s.replace("static WIDGETS: [&CStr; 20]", "static WIDGETS: [&CStr; 21]"), "catalog"),
             ("core/src/lib.rs", lambda s: s + "\n// unsafe {", "unsafe blocks"),
-            ("src/HealthModel.h", lambda s: s.replace("bool m_demo = false", "bool m_demo = true"), "opt-in demo"),
-            ("qml/HealthApp.qml", lambda s: s.replace("synthetic data only", "unmarked demo"), "UI contract"),
+            ("src/HealthModel.h", lambda s: s + "\nQ_PROPERTY(bool demo)", "live-only product"),
+            ("qml/HealthApp.qml", lambda s: s.replace("HealthModel.sessionStatus", "missingStatus"), "UI contract"),
             ("qml/HealthApp.qml", lambda s: s.replace("#2E9BD6", "#000000"), "Sable palette"),
             ("sonar-project.properties", lambda s: s.replace("sableos-project_sablehealth", "wrong"), "Sonar identity"),
             ("core/Cargo.toml", lambda s: s + "\n[dependencies]\n", "no Rust dependency section"),

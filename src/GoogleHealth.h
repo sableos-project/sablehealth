@@ -36,6 +36,20 @@ struct Metric {
 enum class SourceState { NotRead, Complete, Partial, Denied };
 struct OriginGroup { QString label; QSet<int> categories; int records = 0; };
 struct SleepRecord { QString origin; QString schedule; qint64 minutes = -1; bool selected = false; };
+struct HistoryQuery { int metric = 0; int days = 7; bool enabled = false; };
+inline bool operator==(const HistoryQuery &a, const HistoryQuery &b) {
+    return a.metric == b.metric && a.days == b.days && a.enabled == b.enabled;
+}
+struct HistoryPoint { QDate day; Metric metric; };
+struct HistoryRange {
+    HistoryQuery query;
+    QDate end;
+    QList<HistoryPoint> points;
+    Issue issue = Issue::None;
+    int httpStatus = 0;
+    bool partial = false;
+    bool stale = false;
+};
 struct Summary {
     QDate date;
     QMap<int, Metric> metrics;
@@ -55,6 +69,8 @@ struct Summary {
     int unknownOrigins = 0;
     int omittedOrigins = 0;
     int omittedSleepRecords = 0;
+    HistoryRange range;
+    QMap<QString, qint64> stageTotals;
 };
 struct Request {
     QUrl url;
@@ -74,7 +90,8 @@ Summary fetchSession(QDate date, const QByteArray &token);
 Summary fetchSession(QDate date, const QByteArray &token, const std::function<bool()> &cancelled);
 Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager, const std::function<bool()> &cancelled = {});
 Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager,
-                     const std::function<bool()> &cancelled, ReadLimits limits);
+                     const std::function<bool()> &cancelled, ReadLimits limits, HistoryQuery query = {});
+Summary fetchSession(QDate date, const QByteArray &token, const std::function<bool()> &cancelled, HistoryQuery query);
 QString issueText(const Metric &metric);
 bool hasReadings(const Metric &metric);
 bool validToken(const QByteArray &token);

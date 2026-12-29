@@ -21,8 +21,8 @@ This identity was supplied by the owner; the image has not been executed in the 
 On ai-g732, clone into a new standalone directory outside the OS checkout. Use the exact commit from the delivery receipt in the detached-checkout command; an existing owner checkout is never reset or cleaned:
 
 ```sh
-git clone --branch feature/sh-n1-google-health --single-branch https://github.com/sableos-project/sablehealth.git sablehealth-sh-n1
-cd sablehealth-sh-n1
+git clone --branch feature/sh-n2-history-ui --single-branch https://github.com/sableos-project/sablehealth.git sablehealth-sh-n2
+cd sablehealth-sh-n2
 git checkout --detach <commit-from-delivery-receipt>
 python3 tools/docker_build.py --output /srv/sable-build/sablehealth
 python3 tools/docker_build.py --output /srv/sable-build/sablehealth --build
