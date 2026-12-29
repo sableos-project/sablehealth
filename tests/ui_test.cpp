@@ -82,6 +82,13 @@ class UiTest final : public QObject {
         const auto folder = qEnvironmentVariable("SABLEHEALTH_UI_EVIDENCE");
         if (folder.isEmpty())
             return true;
+        if (!QTest::qWaitFor([this] {
+            return m_health->property("width").toInt() == m_window->width()
+                && m_health->property("height").toInt() == m_window->height();
+        }, 2000)) return false;
+        // Resizing and page changes need a polish/render turn before capture.
+        m_window->requestUpdate();
+        QTest::qWait(30);
         return QDir().mkpath(folder) && m_window->grabWindow().save(folder + '/' + name + ".png");
     }
 

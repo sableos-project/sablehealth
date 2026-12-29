@@ -619,13 +619,6 @@ Item {
                     }
 
                     Label {
-                        text: qsTr("Data mode")
-                        color: root.inkColor
-                        font.bold: true
-                    }
-
-
-                    Label {
                         text: qsTr("Customize Dashboard widgets")
                         color: root.inkColor
                         font.bold: true
