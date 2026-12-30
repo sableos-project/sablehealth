@@ -5,6 +5,8 @@
 #include <atomic>
 #include <QTemporaryFile>
 #include <QDir>
+#include <QDebug>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QStandardPaths>
 #include <QFont>
@@ -121,31 +123,89 @@ class UiTest final : public QObject {
         return false;
     }
 
+    // The Wayland compositor may schedule a different number of render turns
+    // per page. Wait for two matching, nonempty frames, with a bounded budget.
+    // On Wayland only, use an asynchronous grab of the actual exposed window's
+    // scene as a fallback; neither path uses desktop or offscreen screenshots.
+    bool stableCapture(const QString &name, const QString &folder, bool physical, bool sceneGrab) {
+        QElapsedTimer timer;
+        timer.start();
+        QImage previous;
+        int attempts = 0, nullFrames = 0, uniformFrames = 0, changedFrames = 0;
+        const int budget = physical ? 6000 : 1200;
+        while (timer.elapsed() < budget) {
+            if (physical && !m_window->isExposed()) {
+                previous = QImage();
+                QTest::qWait(100);
+                continue;
+            }
+            ++attempts;
+            QImage frame;
+            if (sceneGrab) {
+                auto grab = m_window->contentItem()->grabToImage();
+                if (grab && QTest::qWaitFor([&grab] { return !grab->image().isNull(); },
+                                          1000)) {
+                    frame = grab->image();
+                }
+            } else {
+                frame = m_window->grabWindow();
+            }
+            if (frame.isNull()) {
+                ++nullFrames;
+                previous = QImage();
+            } else if (physical && !nonUniformFrame(frame)) {
+                ++uniformFrames;
+                previous = QImage();
+            } else if (!previous.isNull() && frame == previous) {
+                if ((!physical || m_window->isExposed()) &&
+                    QDir().mkpath(folder) && frame.save(folder + '/' + name + ".png")) {
+                    if (physical)
+                        qInfo().noquote() << QStringLiteral("UI_EVIDENCE_CAPTURE %1 %2 %3x%4 attempts=%5 ms=%6")
+                            .arg(name, sceneGrab ? QStringLiteral("exposed-wayland-scene") : QStringLiteral("wayland-window"))
+                            .arg(frame.width()).arg(frame.height()).arg(attempts).arg(timer.elapsed());
+                    return true;
+                }
+                qWarning().noquote() << "UI_EVIDENCE_SAVE_OR_EXPOSURE_FAILED" << name;
+                return false;
+            } else {
+                if (!previous.isNull()) ++changedFrames;
+                previous = frame;
+            }
+            m_window->requestUpdate();
+            QTest::qWait(physical ? 120 : 40);
+        }
+        qInfo().noquote() << "UI_EVIDENCE_UNSTABLE" << name
+            << (sceneGrab ? "scene" : "window") << "attempts" << attempts
+            << "null" << nullFrames << "uniform" << uniformFrames << "changed" << changedFrames
+            << "exposed" << m_window->isExposed() << "window" << m_window->size()
+            << "lastFrame" << previous.size() << "ms" << timer.elapsed();
+        return false;
+    }
+
     bool snapshot(const QString &name) {
         const auto folder = qEnvironmentVariable("SABLEHEALTH_UI_EVIDENCE");
         const bool physical = physicalVisualRoute();
         if (folder.isEmpty())
             return !physical;
-        if (physical && !QTest::qWaitFor([this] { return m_window->isExposed(); }, 10000))
+        if (physical && !QTest::qWaitFor([this] { return m_window->isExposed(); }, 10000)) {
+            qWarning().noquote() << "UI_EVIDENCE_WINDOW_NOT_EXPOSED" << name;
             return false;
+        }
         if (!QTest::qWaitFor([this] {
             return m_health->property("width").toInt() == m_window->width()
                 && m_health->property("height").toInt() == m_window->height();
-        }, 2000)) return false;
-        // Resizing and page changes need a polish/render turn before capture.
-        m_window->requestUpdate();
-        QTest::qWait(30);
-        QImage previous;
-        for (int attempt = 0; attempt < 20; ++attempt) {
-            const auto frame = m_window->grabWindow();
-            if (!frame.isNull() && frame == previous && (!physical || nonUniformFrame(frame)))
-                return (!physical || m_window->isExposed()) && QDir().mkpath(folder)
-                    && frame.save(folder + '/' + name + ".png");
-            previous = frame;
-            m_window->requestUpdate();
-            QTest::qWait(40);
+        }, 2000)) {
+            qWarning().noquote() << "UI_EVIDENCE_VIEWPORT_MISMATCH" << name << m_window->size()
+                << m_health->property("width") << m_health->property("height");
+            return false;
         }
-        return false; // An unstable or empty frame is not evidence.
+        // Give route layout and the scene graph a render turn before gathering evidence.
+        m_window->requestUpdate();
+        QTest::qWait(physical ? 120 : 30);
+        if (stableCapture(name, folder, physical, false)) return true;
+        // A failed window readback is not a skipped route. The fallback must
+        // render the same actual exposed Wayland app and meet the same gate.
+        return physical && stableCapture(name, folder, true, true);
     }
 
 private slots:
@@ -704,8 +764,11 @@ private slots:
                 QVERIFY(m_model->connected());
             }
         }
-        m_model->clearSession();
-        QTRY_VERIFY(!m_model->sessionActive());
+        disconnect->forceActiveFocus(); QTest::keyClick(m_window, Qt::Key_Return);
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(dialog, "accept"));
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QTRY_VERIFY(!m_model->connected() && !m_model->sessionActive());
     }
 
     // The same UI binary can route through every screen on the physical compositor.

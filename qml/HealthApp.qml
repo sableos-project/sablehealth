@@ -176,8 +176,12 @@ Item {
         modal: true
         title: qsTr("Disconnect Google Health?")
         standardButtons: Dialog.Ok | Dialog.Cancel
-        // Dialog owns the content item's width. Measure the wrapped label
-        // directly rather than sizing a child through the default content item.
+        // Qt Basic Dialog's default implicitHeight binds back through its
+        // header/footer and content layout even while hidden. Supply an
+        // independent preferred height, and fit it to the viewport.
+        implicitHeight: 220
+        height: Math.min(implicitHeight, Math.max(1, root.height - 24))
+        // The dialog still owns the label's width and measures wrapped text.
         contentHeight: disconnectMessage.implicitHeight
         contentItem: Label {
             id: disconnectMessage
