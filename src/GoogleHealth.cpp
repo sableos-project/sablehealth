@@ -95,6 +95,12 @@ bool midnight(const QJsonValue &value, QDate date) {
     return true;
 }
 
+Metric held(Issue issue, Check check, int httpStatus = 0) {
+    Metric result{Status::Held, -1, false, issue, httpStatus};
+    result.check = check;
+    return result;
+}
+
 Metric normalized(int id, const QJsonValue &value) {
     if (value.isUndefined())
         return {};
@@ -103,28 +109,29 @@ Metric normalized(int id, const QJsonValue &value) {
     const double number = floating ? value.toDouble(std::numeric_limits<double>::quiet_NaN())
                                   : value.toString().toLongLong(&ok);
     if (!floating && !ok)
-        return {Status::Held, -1, false, Issue::InvalidResponse};
+        return held(Issue::InvalidResponse, Check::NumericValue);
     const auto parsed = sh_summary_value(id, number);
-    return parsed < 0 ? Metric{Status::Held, -1, false, Issue::InvalidResponse} : Metric{Status::Available, parsed};
+    return parsed < 0 ? held(Issue::InvalidResponse, Check::NumericValue) : Metric{Status::Available, parsed};
 }
 
 Metric rollup(int id, QDate date, const QJsonArray &rows) {
     if (rows.isEmpty())
         return {};
     const auto row = rows.first().toObject();
-    if (rows.size() != 1 || !midnight(row.value("civilStartTime"), date)
-        || !midnight(row.value("civilEndTime"), date.addDays(1)))
-        return {Status::Held, -1, false, Issue::InvalidResponse};
+    if (rows.size() != 1)
+        return held(Issue::InvalidResponse, Check::WindowCount);
+    if (!midnight(row.value("civilStartTime"), date) || !midnight(row.value("civilEndTime"), date.addDays(1)))
+        return held(Issue::InvalidResponse, Check::WindowBoundary);
     const auto spec = Specs.value(id);
     const auto group = row.value(spec.group);
     if (!group.isUndefined() && !group.isObject())
-        return {Status::Held, -1, false, Issue::InvalidResponse};
+        return held(Issue::InvalidResponse, Check::PayloadObject);
     if (id == 6) {
         const auto levels = group.toObject().value(spec.field);
         if (levels.isUndefined())
             return {};
         if (!levels.isArray())
-            return {Status::Held, -1, false, Issue::InvalidResponse};
+            return held(Issue::InvalidResponse, Check::ActivityLevels);
         qint64 total = 0;
         QSet<QString> seen;
         for (const auto &entry : levels.toArray()) {
@@ -133,7 +140,7 @@ Metric rollup(int id, QDate date, const QJsonArray &rows) {
             const auto count = normalized(6, row.value("activeMinutesSum"));
             if (count.status != Status::Available || seen.contains(level)
                 || !QStringList{"LIGHT", "MODERATE", "VIGOROUS"}.contains(level))
-                return {Status::Held, -1, false, Issue::InvalidResponse};
+                return held(Issue::InvalidResponse, Check::ActivityLevels);
             seen.insert(level);
             if (level != "LIGHT")
                 total += count.value;
@@ -148,12 +155,13 @@ Metric sleep(QDate date, const QJsonArray &rows) {
     bool found = false;
     for (const auto &row : rows) {
         const auto item = row.toObject().value("sleep").toObject();
-        if (sessionTime(item.value("interval").toObject(), "end").date() != date)
-            return {Status::Held, -1, false, Issue::InvalidResponse};
+        const auto end = sessionTime(item.value("interval").toObject(), "end");
+        if (!end.isValid()) return held(Issue::InvalidResponse, Check::SessionTime);
+        if (end.date() != date) return held(Issue::InvalidResponse, Check::SessionDay);
         if (!item.value("metadata").toObject().value("mainSleep").toBool())
             continue;
         if (found)
-            return {Status::Held, -1, false, Issue::InvalidResponse};
+            return held(Issue::InvalidResponse, Check::MultiplePrimarySleep);
         found = true;
         result = normalized(2, item.value("summary").toObject().value("minutesAsleep"));
     }
@@ -240,23 +248,24 @@ Response collect(Request plan, const Fetch &fetch, const char *key) {
         if (response.status != 200 || response.issue != Issue::None)
             return response;
         if (response.body.size() > MaxBody)
-            return {0, {}, Issue::InvalidResponse};
+            return {0, {}, Issue::InvalidResponse, Check::BodyLimit};
         const auto doc = QJsonDocument::fromJson(response.body);
         const auto object = doc.object();
         const auto rows = object.value(key);
         const auto next = object.value("nextPageToken");
-        if (!doc.isObject() || (!rows.isUndefined() && !rows.isArray()))
-            return {0, {}, Issue::InvalidResponse};
+        if (!doc.isObject()) return {0, {}, Issue::InvalidResponse, Check::JsonObject};
+        if (!rows.isUndefined() && !rows.isArray()) return {0, {}, Issue::InvalidResponse, Check::RecordArray};
         for (const auto &row : rows.toArray())
             combined.append(row);
-        if (combined.size() > 200 || QJsonDocument(QJsonObject{{key, combined}}).toJson(QJsonDocument::Compact).size() > MaxBody
-            || (!next.isUndefined() && !next.isString()))
-            return {0, {}, Issue::Incomplete};
+        if (combined.size() > 200 || QJsonDocument(QJsonObject{{key, combined}}).toJson(QJsonDocument::Compact).size() > MaxBody)
+            return {0, {}, Issue::Incomplete, Check::PageLimit};
+        if (!next.isUndefined() && !next.isString())
+            return {0, {}, Issue::Incomplete, Check::PageToken};
         const auto token = next.toString();
         if (token.isEmpty())
             return {200, QJsonDocument(QJsonObject{{key, combined}}).toJson(QJsonDocument::Compact)};
         if (token.size() > 2048 || seen.contains(token))
-            return {0, {}, Issue::Incomplete};
+            return {0, {}, Issue::Incomplete, Check::PageToken};
         seen.insert(token);
         if (plan.body.isEmpty()) {
             QUrlQuery query(plan.url);
@@ -269,7 +278,7 @@ Response collect(Request plan, const Fetch &fetch, const char *key) {
             plan.body = QJsonDocument(body).toJson(QJsonDocument::Compact);
         }
     }
-    return {0, {}, Issue::Incomplete};
+    return {0, {}, Issue::Incomplete, Check::PageLimit};
 }
 
 Request historyRequest(int id, QDate date) {
@@ -316,7 +325,7 @@ HistoryResult historyValues(int id, QDate date, const Response &response) {
 
 Response collectPages(Request plan, const Fetch &fetch, const char *key) {
     auto result = collect(std::move(plan), fetch, key);
-    return result.body.size() > MaxBody ? Response{0, {}, Issue::Incomplete} : result;
+    return result.body.size() > MaxBody ? Response{0, {}, Issue::Incomplete, Check::BodyLimit} : result;
 }
 
 QDateTime providerSessionTime(const QJsonObject &interval, const QString &edge) {
@@ -376,6 +385,7 @@ void denySummary(Summary &summary, int httpStatus) {
     summary.sleepRecords.clear();
     summary.sourceRecordCount = summary.unknownOrigins = summary.omittedOrigins = summary.omittedSleepRecords = 0;
     summary.sourceCategories = 0;
+    summary.sourceFailures.clear();
     summary.sourceState = SourceState::Denied;
     summary.fetchedAt = {};
     summary.range = {};
@@ -427,31 +437,57 @@ QString issueText(const Metric &metric) {
     return {};
 }
 
+QString checkText(Check check) {
+    switch (check) {
+    case Check::None: return {};
+    case Check::BodyLimit: return QStringLiteral("body-limit");
+    case Check::JsonObject: return QStringLiteral("json-object");
+    case Check::RecordArray: return QStringLiteral("record-array");
+    case Check::PageToken: return QStringLiteral("page-token");
+    case Check::PageLimit: return QStringLiteral("page-limit");
+    case Check::WindowCount: return QStringLiteral("window-count");
+    case Check::WindowBoundary: return QStringLiteral("window-boundary");
+    case Check::PayloadObject: return QStringLiteral("payload-object");
+    case Check::NumericValue: return QStringLiteral("numeric-value");
+    case Check::ActivityLevels: return QStringLiteral("activity-levels");
+    case Check::SessionTime: return QStringLiteral("session-time");
+    case Check::SessionDay: return QStringLiteral("session-day");
+    case Check::MultiplePrimarySleep: return QStringLiteral("multiple-primary-sleep");
+    case Check::RecordDate: return QStringLiteral("record-date");
+    case Check::RowObject: return QStringLiteral("row-object");
+    case Check::ConflictingResource: return QStringLiteral("conflicting-resource");
+    case Check::SleepInterval: return QStringLiteral("sleep-interval");
+    case Check::SleepSummary: return QStringLiteral("sleep-summary");
+    }
+    return {};
+}
+
 Metric parse(int id, QDate date, const Response &response) {
     if (response.status == 401 || response.status == 403)
         return {Status::Denied, -1};
     if (response.issue != Issue::None || response.status != 200)
-        return {Status::Held, -1, false, response.issue != Issue::None ? response.issue
-                : response.status ? Issue::Http : Issue::Network, response.status};
-    if (response.body.size() > MaxBody || !Specs.contains(id) || !date.isValid())
-        return {Status::Held, -1, false, Issue::InvalidResponse};
+        return held(response.issue != Issue::None ? response.issue
+                    : response.status ? Issue::Http : Issue::Network, response.check, response.status);
+    if (response.body.size() > MaxBody) return held(Issue::InvalidResponse, Check::BodyLimit);
+    if (!Specs.contains(id) || !date.isValid()) return held(Issue::InvalidResponse, Check::RecordDate);
     const auto doc = QJsonDocument::fromJson(response.body);
     if (!doc.isObject())
-        return {Status::Held, -1, false, Issue::InvalidResponse};
+        return held(Issue::InvalidResponse, Check::JsonObject);
     const auto object = doc.object();
     const auto token = object.value("nextPageToken");
     if (!token.isUndefined() && (!token.isString() || !token.toString().isEmpty()))
-        return {Status::Held, -1, false, Issue::InvalidResponse}; // Never present partial pages as complete.
+        return held(Issue::InvalidResponse, Check::PageToken); // Never present partial pages as complete.
     const auto key = sh_provider_kind(id) == 0 ? "rollupDataPoints" : "dataPoints";
     const auto rows = object.value(key);
     if (!rows.isUndefined() && !rows.isArray())
-        return {Status::Held, -1, false, Issue::InvalidResponse};
+        return held(Issue::InvalidResponse, Check::RecordArray);
     if (id == 2)
         return sleep(date, rows.toArray());
     if (id == 9) {
         for (const auto &row : rows.toArray()) {
-            if (sessionTime(row.toObject().value("exercise").toObject().value("interval").toObject(), "start").date() != date)
-                return {Status::Held, -1, false, Issue::InvalidResponse};
+            const auto start = sessionTime(row.toObject().value("exercise").toObject().value("interval").toObject(), "start");
+            if (!start.isValid()) return held(Issue::InvalidResponse, Check::SessionTime);
+            if (start.date() != date) return held(Issue::InvalidResponse, Check::SessionDay);
         }
         return rows.toArray().isEmpty() ? Metric{} : normalized(9, QString::number(rows.toArray().size()));
     }

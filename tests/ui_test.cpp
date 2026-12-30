@@ -597,6 +597,23 @@ private slots:
         }
     }
 
+    void sourcesShowSafeFailureDetails() {
+        using namespace GoogleHealth;
+        Summary summary{QDate(2026, 12, 25), {{9, {Status::Held, -1, false, Issue::InvalidResponse}}}};
+        summary.metrics[9].check = Check::SessionTime;
+        summary.sourceState = SourceState::Partial;
+        summary.sourceFailures.insert(9, {Issue::InvalidResponse, 0, Check::SessionTime});
+        QVERIFY(load(summary));
+        QVERIFY(page("Sources"));
+        auto label = item("syncIssues"); QVERIFY(label);
+        QTRY_VERIFY(label->isVisible());
+        QCOMPARE(label->property("text").toString(), m_model->syncIssues());
+        QVERIFY(label->property("text").toString().contains("session-time"));
+        QCOMPARE(label->property("textFormat").toInt(), 0);
+        m_model->clearSession();
+        QTRY_VERIFY(!label->isVisible());
+    }
+
     void syntheticOriginCardsWrapAndStaySeparate() {
         GoogleHealth::Summary summary{QDate(2026, 12, 25), {{2, {GoogleHealth::Status::Available, 420}}}};
         summary.sourceState = GoogleHealth::SourceState::Complete;

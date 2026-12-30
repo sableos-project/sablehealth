@@ -20,6 +20,14 @@ enum class Issue {
     None, Timeout, TimeLimit, Cancelled, Network, Http, InvalidResponse, Incomplete,
     MultipleDailyRecords, WrongRecordDate, BaselineUnavailable, TemperatureFields, TemperatureDifference
 };
+// Fixed, non-value validation checkpoints. No response text or resource IDs.
+enum class Check {
+    None, BodyLimit, JsonObject, RecordArray, PageToken, PageLimit,
+    WindowCount, WindowBoundary, PayloadObject, NumericValue,
+    ActivityLevels, SessionTime, SessionDay, MultiplePrimarySleep,
+    RecordDate, RowObject, ConflictingResource, SleepInterval, SleepSummary
+};
+struct Failure { Issue issue = Issue::None; int httpStatus = 0; Check check = Check::None; };
 struct Metric {
     Status status = Status::Missing;
     qint64 value = -1;
@@ -32,6 +40,7 @@ struct Metric {
     int recordCount = 0;
     int missingBaselines = 0;
     QString origin; // Only an exact record-name/content match may attribute this value.
+    Check check = Check::None;
 };
 enum class SourceState { NotRead, Complete, Partial, Denied };
 struct OriginGroup { QString label; QSet<int> categories; int records = 0; };
@@ -87,6 +96,7 @@ struct Summary {
     int sourceExpected = 0;
     Issue sourceIssue = Issue::None;
     int sourceHttpStatus = 0;
+    QMap<int, Failure> sourceFailures; // Fixed diagnostic status only.
 };
 struct Request {
     QUrl url;
@@ -96,6 +106,7 @@ struct Response {
     int status = 0;
     QByteArray body;
     Issue issue = Issue::None;
+    Check check = Check::None;
 };
 struct ReadLimits {
     static constexpr int MaxRequestMs = 12000;
@@ -115,6 +126,7 @@ Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager 
                      const std::function<bool()> &cancelled, ReadLimits limits, HistoryQuery query = {}, const Progress &progress = {});
 Summary fetchSession(QDate date, const QByteArray &token, const std::function<bool()> &cancelled, HistoryQuery query, const Progress &progress = {});
 QString issueText(const Metric &metric);
+QString checkText(Check check);
 bool hasReadings(const Metric &metric);
 bool validToken(const QByteArray &token);
 Response collectPages(Request plan, const Fetch &fetch, const char *key);

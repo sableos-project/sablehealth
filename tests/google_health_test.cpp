@@ -810,6 +810,42 @@ private slots:
         QCOMPARE(result.omittedSleepRecords, 12);
     }
 
+    void partialSyncRetainsCategorySpecificCheckpoints() {
+        // Reproduce the 12/13 and 7/8 shape with synthetic exercise data.
+        // This fixture does not imply that exercise failed on the live device.
+        FakeManager manager;
+        manager.handler = [](const QNetworkRequest &request, const QByteArray &) {
+            if (request.url().path().contains("/exercise/"))
+                return sleepRows({QJsonObject{{"exercise", QJsonObject{{"interval", QJsonObject{}}}}}});
+            return Response{200, "{}"};
+        };
+        const auto result = fetchSession(Day, "synthetic.token", manager);
+        int checked = 0;
+        for (const auto &metric : result.metrics)
+            if (metric.status != Status::Held && metric.status != Status::Denied) ++checked;
+        QCOMPARE(checked, 12);
+        QCOMPARE(result.metrics.size(), 13);
+        QCOMPARE(result.sourceCategories, 7);
+        QCOMPARE(result.sourceExpected, 8);
+        QCOMPARE(result.metrics.value(9).issue, Issue::InvalidResponse);
+        QCOMPARE(result.metrics.value(9).check, Check::SessionTime);
+        QCOMPARE(result.sourceFailures.size(), 1);
+        QCOMPARE(result.sourceFailures.value(9).issue, Issue::InvalidResponse);
+        QCOMPARE(result.sourceFailures.value(9).check, Check::SessionTime);
+        QCOMPARE(checkText(Check::SessionTime), QStringLiteral("session-time"));
+        QCOMPARE(collectPages(Sources::plans(Day).value(9), [](const Request &) {
+            return Response{200, "{bad"};
+        }, "dataPoints").check, Check::JsonObject);
+        QCOMPARE(collectPages(Sources::plans(Day).value(9), [](const Request &) {
+            return Response{200, "{\"dataPoints\":false}"};
+        }, "dataPoints").check, Check::RecordArray);
+        const auto badDate = originDaily(4, "synthetic", "FITBIT");
+        auto row = badDate;
+        row["dailyRestingHeartRate"] = QJsonObject{{"date", civil(Day.addDays(-1)).value("date")}};
+        const auto originResult = origins({{4, {row}}});
+        QCOMPARE(originResult.sourceFailures.value(4).check, Check::RecordDate);
+    }
+
     void originPageFailuresAndAccessChanges() {
         const auto plan = Sources::plans(Day).value(2);
         for (const auto &body : {QByteArray("[]"), QByteArray("{bad"), QByteArray("{\"dataPoints\":false}"), QByteArray(512 * 1024 + 1, 'x')}) {

@@ -616,6 +616,25 @@ private slots:
         QVERIFY(!model.sessionActive());
     }
 
+    void syncDiagnosticsAreFixedAndClearWithSession() {
+        using namespace GoogleHealth;
+        Summary summary{QDate(2026, 12, 25), {{9, {Status::Held, -1, false, Issue::InvalidResponse}}}};
+        summary.metrics[9].check = Check::SessionTime;
+        summary.metrics[9].origin = "never-print-private-device";
+        summary.descriptions[9] = "never-print-private-description";
+        summary.sourceFailures.insert(9, {Issue::InvalidResponse, 0, Check::SessionTime});
+        summary.sourceState = SourceState::Partial;
+        HealthModel::seedSession(summary);
+        HealthModel model;
+        const auto details = model.syncIssues();
+        QVERIFY(details.contains("Daily"));
+        QVERIFY(details.contains("Origins"));
+        QCOMPARE(details.count("session-time"), 2);
+        QVERIFY(!details.contains("never-print"));
+        model.clearSession();
+        QVERIFY(model.syncIssues().isEmpty());
+    }
+
     void originPresentationClearsAndNeverInventsDeviceModels() {
         HealthModel blank;
         QVERIFY(blank.sourceOrigins().isEmpty() && blank.sourceSleepRecords().isEmpty());

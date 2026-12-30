@@ -43,6 +43,7 @@ class HealthModel : public QObject {
     Q_PROPERTY(bool restingHistoryStale READ restingHistoryStale NOTIFY dataChanged)
     Q_PROPERTY(double stepGoalProgress READ stepProgress NOTIFY stepProgressChanged)
     Q_PROPERTY(QString syncCoverage READ syncCoverage NOTIFY dataChanged)
+    Q_PROPERTY(QString syncIssues READ syncIssues NOTIFY dataChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY sessionChanged)
     Q_PROPERTY(bool connected READ connected NOTIFY sessionChanged)
     Q_PROPERTY(bool remembered READ remembered NOTIFY sessionChanged)
@@ -117,6 +118,7 @@ public:
     bool stepsHistoryStale() const { return historyStale(0); }
     bool restingHistoryStale() const { return historyStale(1); }
     QString syncCoverage() const;
+    QString syncIssues() const;
     Q_INVOKABLE QVariantList history(int series) const;
     Q_INVOKABLE bool historyStale(int series) const { return m_summary.staleHistory.contains(series); }
     Q_INVOKABLE QVariantList sleepSegments() const;

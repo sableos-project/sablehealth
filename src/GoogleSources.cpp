@@ -37,30 +37,34 @@ Origin origin(const QJsonObject &row) {
     return result;
 }
 
-bool validDay(const QJsonObject &value, int id, QDate date) {
-    if (id == 2 || id == 9)
-        return providerSessionTime(value.value("interval").toObject(), id == 2 ? "end" : "start").date() == date;
-    return value.value("date").toObject() == QJsonObject{{"year", date.year()}, {"month", date.month()}, {"day", date.day()}};
+Check dayCheck(const QJsonObject &value, int id, QDate date) {
+    if (id == 2 || id == 9) {
+        const auto time = providerSessionTime(value.value("interval").toObject(), id == 2 ? "end" : "start");
+        if (!time.isValid()) return Check::SessionTime;
+        return time.date() == date ? Check::None : Check::SessionDay;
+    }
+    return value.value("date").toObject() == QJsonObject{{"year", date.year()}, {"month", date.month()}, {"day", date.day()}}
+        ? Check::None : Check::RecordDate;
 }
 
-bool sleepRecord(const QJsonObject &value, const QString &label, bool selected, SleepRecord &result) {
+Check sleepRecord(const QJsonObject &value, const QString &label, bool selected, SleepRecord &result) {
     const auto interval = value.value("interval").toObject();
     const auto start = providerSessionTime(interval, "start");
     const auto end = providerSessionTime(interval, "end");
     const auto timeline = parseSleepTimeline(value);
-    if (!start.isValid() || !end.isValid() || (timeline.duration == 0 && (end <= start || start.secsTo(end) > 48 * 60 * 60)))
-        return false;
+    if (!start.isValid() || !end.isValid()) return Check::SessionTime;
+    if (timeline.duration == 0 && (end <= start || start.secsTo(end) > 48 * 60 * 60)) return Check::SleepInterval;
     result = {label, start.time().toString("HH:mm") + " – " + end.time().toString("HH:mm"), -1, selected};
     result.timeline = timeline;
     const auto summary = value.value("summary");
-    if (summary.isUndefined()) return true;
-    if (!summary.isObject()) return false;
+    if (summary.isUndefined()) return Check::None;
+    if (!summary.isObject()) return Check::SleepSummary;
     const auto minutes = summary.toObject().value("minutesAsleep");
-    if (minutes.isUndefined()) return true;
+    if (minutes.isUndefined()) return Check::None;
     bool ok = false;
     const auto count = minutes.isString() ? minutes.toString().toLongLong(&ok) : -1;
     result.minutes = sh_summary_value(2, double(count));
-    return ok && result.minutes >= 0;
+    return ok && result.minutes >= 0 ? Check::None : Check::SleepSummary;
 }
 
 struct Category {
@@ -69,19 +73,22 @@ struct Category {
     QString selectedOrigin;
 };
 
-bool decode(int id, QDate date, const Response &response, const QJsonObject &selected, Category &result) {
+Check decode(int id, QDate date, const Response &response, const QJsonObject &selected, Category &result) {
     const auto doc = QJsonDocument::fromJson(response.body);
     const auto array = doc.object().value("dataPoints");
-    if (!doc.isObject() || (!array.isUndefined() && !array.isArray())) return false;
+    if (!doc.isObject()) return Check::JsonObject;
+    if (!array.isUndefined() && !array.isArray()) return Check::RecordArray;
     QMap<QString, QJsonObject> seen;
     for (const auto &entry : array.toArray()) {
-        if (!entry.isObject()) return false;
+        if (!entry.isObject()) return Check::RowObject;
         const auto row = entry.toObject();
         const auto value = row.value(field(id));
-        if (!value.isObject() || !validDay(value.toObject(), id, date)) return false;
+        if (!value.isObject()) return Check::PayloadObject;
+        const auto day = dayCheck(value.toObject(), id, date);
+        if (day != Check::None) return day;
         const auto name = recordName(row.value("name"), id);
         if (!name.isEmpty() && seen.contains(name)) {
-            if (seen.value(name) != row) return false;
+            if (seen.value(name) != row) return Check::ConflictingResource;
             continue;
         }
         if (!name.isEmpty()) seen.insert(name, row);
@@ -92,11 +99,12 @@ bool decode(int id, QDate date, const Response &response, const QJsonObject &sel
         if (linked) result.selectedOrigin = source.label;
         if (id == 2) {
             SleepRecord record;
-            if (!sleepRecord(value.toObject(), source.label, linked, record)) return false;
+            const auto check = sleepRecord(value.toObject(), source.label, linked, record);
+            if (check != Check::None) return check;
             result.sleep.append(record);
         }
     }
-    return true;
+    return Check::None;
 }
 
 void commitCategory(Summary &summary, QMap<QString, OriginGroup> &groups, int id, const Category &category) {
@@ -138,6 +146,7 @@ void remember(Context &context, int id, const QJsonObject &reconciled) {
 
 void read(Summary &summary, const Context &context, const Fetch &fetch) {
     summary.sourceState = SourceState::Complete;
+    summary.sourceFailures.clear();
     QMap<QString, OriginGroup> groups;
     const auto reads = plans(summary.date);
     summary.sourceExpected = reads.size();
@@ -149,13 +158,18 @@ void read(Summary &summary, const Context &context, const Fetch &fetch) {
             return;
         }
         Category category;
-        if (response.status != 200 || response.issue != Issue::None
-            || !decode(it.key(), summary.date, response, context.selected.value(it.key()), category)) {
+        const bool responseReady = response.status == 200 && response.issue == Issue::None;
+        const auto check = responseReady ? decode(it.key(), summary.date, response, context.selected.value(it.key()), category)
+                                         : response.check;
+        if (!responseReady || check != Check::None) {
             summary.sourceState = SourceState::Partial;
-            if (summary.sourceIssue == Issue::None) {
-                summary.sourceIssue = response.issue != Issue::None ? response.issue
+            const auto issue = response.issue != Issue::None ? response.issue
                     : response.status != 200 ? Issue::Http : Issue::InvalidResponse;
-                summary.sourceHttpStatus = response.status != 200 ? response.status : 0;
+            const int status = response.status != 200 ? response.status : 0;
+            summary.sourceFailures.insert(it.key(), {issue, status, check});
+            if (summary.sourceIssue == Issue::None) {
+                summary.sourceIssue = issue;
+                summary.sourceHttpStatus = status;
             }
             continue;
         }

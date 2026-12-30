@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QPromise>
+#include <QDebug>
 #include <utility>
 #include <algorithm>
 #include <QtConcurrent/QtConcurrentRun>
@@ -27,6 +28,7 @@ void retainPrevious(const GoogleHealth::Summary &previous, GoogleHealth::Summary
         retained.stale = true;
         retained.issue = it->issue;
         retained.httpStatus = it->httpStatus;
+        retained.check = it->check;
         it.value() = retained;
         if (it.key() == 2) {
             next.stageTotals = previous.stageTotals;
@@ -216,6 +218,13 @@ void HealthModel::finishRead() {
     m_status.clear();
     notifyData();
     emit sessionChanged();
+    if (qEnvironmentVariableIntValue("SABLEHEALTH_SYNC_DIAGNOSTICS") == 1) {
+        qInfo().noquote() << "SH_SYNC_DIAGNOSTICS_BEGIN";
+        qInfo().noquote() << syncCoverage();
+        const auto issues = syncIssues();
+        qInfo().noquote() << (issues.isEmpty() ? QStringLiteral("No reported validation failures") : issues);
+        qInfo().noquote() << "SH_SYNC_DIAGNOSTICS_END";
+    }
     if (m_readQueued) requestRead();
 }
 
@@ -371,6 +380,35 @@ QString HealthModel::syncCoverage() const {
     const auto daily = QStringLiteral("Daily categories: %1 of %2 checked").arg(checked).arg(m_summary.metrics.size());
     if (m_summary.sourceExpected == 0) return daily;
     return daily + QStringLiteral(" · Origins: %1 of %2 checked").arg(m_summary.sourceCategories).arg(m_summary.sourceExpected);
+}
+
+QString HealthModel::syncIssues() const {
+    if (!sessionActive()) return {};
+    using namespace GoogleHealth;
+    QStringList lines;
+    const auto append = [&](const QString &phase, int id, const Metric &metric) {
+        // Widget names and messages are fixed code strings. Never include
+        // Metric.value, descriptions, provider resource names, or payloads.
+        auto detail = issueText(metric);
+        const auto checkpoint = checkText(metric.check);
+        if (!checkpoint.isEmpty()) detail += QStringLiteral(" [%1]").arg(checkpoint);
+        lines.append(QStringLiteral("%1 · %2 · %3").arg(phase, QString::fromUtf8(sh_widget_name(id)), detail));
+    };
+    for (auto it = m_summary.metrics.cbegin(); it != m_summary.metrics.cend(); ++it)
+        if (it->status == Status::Held || it->stale) append(QStringLiteral("Daily"), it.key(), it.value());
+    for (auto it = m_summary.sourceFailures.cbegin(); it != m_summary.sourceFailures.cend(); ++it) {
+        Metric failure{Status::Held, -1, false, it->issue, it->httpStatus};
+        failure.check = it->check;
+        append(QStringLiteral("Origins"), it.key(), failure);
+    }
+    for (const auto series : {0, 1})
+        if (m_summary.incompleteHistory.contains(series))
+            lines.append(series == 0 ? QStringLiteral("Overview history · Steps · Read incomplete")
+                                     : QStringLiteral("Overview history · Resting heart rate · Read incomplete"));
+    if (m_summary.range.query.enabled && (m_summary.range.issue != Issue::None || m_summary.range.partial))
+        append(QStringLiteral("History"), m_summary.range.query.metric,
+               {Status::Held, -1, false, m_summary.range.issue, m_summary.range.httpStatus});
+    return lines.join('\n');
 }
 
 QVariantList HealthModel::sourceOrigins() const {

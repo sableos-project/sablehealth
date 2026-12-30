@@ -22,7 +22,7 @@ Response completed(QNetworkReply *reply, Pending &pending) {
     if (pending.body.size() > MaxBody)
         pending.issue = Issue::InvalidResponse;
     if (pending.issue != Issue::None)
-        return {0, {}, pending.issue};
+        return {0, {}, pending.issue, pending.issue == Issue::InvalidResponse ? Check::BodyLimit : Check::None};
     if (status != 200)
         return {status, {}, status ? Issue::Http : Issue::Network};
     if (reply->error() != QNetworkReply::NoError)

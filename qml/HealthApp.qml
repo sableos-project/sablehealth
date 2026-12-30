@@ -617,6 +617,15 @@ Item {
                             wrapMode: Text.Wrap
                         }
                         Label {
+                            objectName: "syncIssues"
+                            visible: HealthModel.sessionActive && text.length > 0
+                            width: sourceColumn.width
+                            text: HealthModel.syncIssues
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            color: root.secondaryColor
+                        }
+                        Label {
                             visible: HealthModel.sessionActive
                             text: qsTr("Google-reported record origins")
                             width: parent.width
