@@ -42,7 +42,8 @@ class UiTest final : public QObject {
         return qEnvironmentVariableIsSet("SABLEHEALTH_PHYSICAL_ROUTE")
             && QGuiApplication::platformName() == QStringLiteral("wayland")
             && (QByteArray(QTest::currentTestFunction()) == QByteArrayLiteral("deviceVisualRoutes")
-                || QByteArray(QTest::currentTestFunction()) == QByteArrayLiteral("sharedSnapshotNavigation"));
+                || QByteArray(QTest::currentTestFunction()) == QByteArrayLiteral("sharedSnapshotNavigation")
+                || QByteArray(QTest::currentTestFunction()) == QByteArrayLiteral("sourcesShowSafeFailureDetails"));
     }
 
     bool load(GoogleHealth::Summary summary = {}) {
@@ -61,8 +62,34 @@ class UiTest final : public QObject {
         m_health = m_window->findChild<QObject *>("healthApp");
         m_model = m_engine->singletonInstance<HealthModel *>(qmlTypeId("Sable.Health", 1, 0, "HealthModel"));
         m_window->resize(549, 549);
-        if (!physicalVisualRoute()) m_window->requestActivate();
-        return m_health && m_model;
+        if (!m_health || !m_model) return false;
+        if (!physicalVisualRoute()) {
+            m_window->requestActivate();
+            return true;
+        }
+        // The shell owns placement and focus. Require a real exposed, settled
+        // viewport, rather than the offscreen test's fixed 549px active window.
+        // Observe exposure continuously, so a transient initial expose is not
+        // mistaken for a usable physical surface.
+        QElapsedTimer exposedSince;
+        QSize viewport;
+        const bool settled = QTest::qWaitFor([&] {
+            const auto size = m_window->size();
+            if (!m_window->isExposed() || size.width() < 240 || size.height() < 240
+                || m_health->property("width").toInt() != size.width()
+                || m_health->property("height").toInt() != size.height()) {
+                exposedSince.invalidate();
+                return false;
+            }
+            if (!exposedSince.isValid() || viewport != size) {
+                viewport = size;
+                exposedSince.start();
+            }
+            return exposedSince.elapsed() >= 300;
+        }, 10000);
+        if (!settled) qWarning() << "UI_EVIDENCE_VIEWPORT_NOT_SETTLED" << m_window->size()
+                                << "exposed" << m_window->isExposed();
+        return settled;
     }
 
     bool fixture(bool enabled) {
@@ -214,15 +241,13 @@ private slots:
     void init() {
         m_qmlWarnings.clear();
         QFile::remove(Preferences::path());
+        // All explicitly allowlisted physical visual tests load their own
+        // fixture. Avoid creating and destroying an unused blank Wayland
+        // surface immediately before the real fixture.
+        if (physicalVisualRoute()) return;
         QVERIFY(load());
-        if (physicalVisualRoute()) {
-            QTRY_VERIFY_WITH_TIMEOUT(m_window->isExposed(), 10000);
-            QTRY_VERIFY(m_health->property("width").toDouble() >= 240.0);
-            QTRY_VERIFY(m_health->property("height").toDouble() >= 240.0);
-        } else {
-            QTRY_VERIFY(m_window->isActive());
-            QTRY_COMPARE(m_health->property("width").toDouble(), 549.0);
-        }
+        QTRY_VERIFY(m_window->isActive());
+        QTRY_COMPARE(m_health->property("width").toDouble(), 549.0);
     }
 
     void cleanup() {
@@ -610,8 +635,10 @@ private slots:
         QCOMPARE(label->property("text").toString(), m_model->syncIssues());
         QVERIFY(label->property("text").toString().contains("session-time"));
         QCOMPARE(label->property("textFormat").toInt(), 0);
+        if (physicalVisualRoute()) QTRY_VERIFY_WITH_TIMEOUT(m_window->isExposed(), 10000);
         m_model->clearSession();
         QTRY_VERIFY(!label->isVisible());
+        if (physicalVisualRoute()) QTRY_VERIFY_WITH_TIMEOUT(m_window->isExposed(), 10000);
     }
 
     void syntheticOriginCardsWrapAndStaySeparate() {
