@@ -37,7 +37,7 @@ test -z "$(readelf -d "$binary" | grep -E '\((RPATH|RUNPATH)\)' || true)" || {
 }
 # QA fixtures are only in this standalone developer archive, outside the installed app.
 mkdir -p /work/stage/qa
-for target in ui_test model_test google_health_test history_test; do
+for target in ui_test model_test google_health_test history_test native_account_test credential_store_test; do
     test -x "/work/build/$target"
     cp "/work/build/$target" "/work/stage/qa/$target"
     readelf -h "/work/stage/qa/$target" | grep -Eq 'Machine:.*AArch64'

@@ -33,6 +33,12 @@ Reference: [Android tests](https://github.com/aimindseye/sablehealth/tree/main/t
 
 A separate native QA binary uses actual application QML and fake account/reader, not production demo data. The target SDK also stages model, Google reader and history tests outside usr/bin. Owner launcher checks exact SDK, source, archive, target hardware and existing host key. Tests use isolated HOME/config and disabled real D-Bus; screenshots contain invented records. Wayland render checks are not a physical finger test nor proof of visual parity; manual review of dozens of screens isn't required. Real API, keyring and user touch remain owner-only.
 
+## R3 credential compatibility correction
+
+R2 exact owner build and all eight synthetic groups succeeded with 116 validated frames and 24 Wayland receipts. Live preview showed saved connection unavailable. The owner diagnostic then confirmed a single unlocked item, successful OpenSession/GetSecret, matching session, empty parameters and bounded nonempty value; MIME classification was TEXT_PLAIN rather than application/json. R3 narrowly accepts plain-text UTF-8 JSON envelopes while preserving the existing account validation, keyring-only storage, scopes and writes. No device-specific branch, migration, credential deletion or new consent is prescribed. Genuine invalid or revoked authorization still follows the existing account policy.
+
+R3 stages the existing native-account and credential-store regression executables in the developer archive. Credential-store tests use a private D-Bus session and a synthetic service; account tests use fake network replies. The existing eight target QA groups must pass again for the new source. Source identity, exact prior evidence and SDK compatibility are checked before build; actual R3 execution and hosted CI are pending. No live screenshots are exported.
+
 ## Owner gates
 
 See ZIP instructions: apply exact patch in a fresh detached worktree, build with the existing pinned image, run native target QA and collect a synthetic-only archive, launch live preview. Hosted CI/quality/security gates remain after owner validation. If installed device Qt Test runtime is unavailable, report HOLD, do not install packages or claim the test passed. The existing preview remains test-only and temporary.

@@ -2,6 +2,8 @@
 
 PR #3 merged source is the exact baseline; no SH-N3 device/CI result is inherited. See [SH-N3](SH_N3.md) for ZIP-first intake, existing pinned SDK, synthetic automated tests and minimal live checks. Use the same staged Google Desktop client, system keyring and temporary preview; no OS change or reapproval is required solely for a version update. Actual Google expiry/revocation may require explicit approval. No live screenshots are collected.
 
+R3 extends temporary target QA to ten groups, adding native-account and private-session credential-store regression. A missing private D-Bus runner is a HOLD, not a reason to use the real keyring. Existing R2 synthetic and diagnostic receipts establish the prior candidate outcome only. The R3 live check is reopening and observing the restored connection/data without new browser consent (unless the existing grant genuinely expired or was revoked). See SH_N3.md.
+
 ## Historical procedures (superseded where they mention Demo or session-only sign-in)
 
 # Build, test and acceptance

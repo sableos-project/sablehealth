@@ -7,8 +7,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QStringList>
 #include <QVariantMap>
 
 QDBusArgument &operator<<(QDBusArgument &argument, const KeyringSecret &secret) {
@@ -37,6 +39,25 @@ QDBusMessage call(const QString &path, const QString &interface, const QString &
 }
 bool reply(const QDBusMessage &message, const QString &signature) {
     return message.type() == QDBusMessage::ReplyMessage && message.signature() == signature;
+}
+// Some Secret Service implementations normalize a stored JSON MIME type to
+// plain text. Allow only the observed family with no charset or UTF-8.
+bool plainTextType(const QString &type) {
+    if (type.size() > 64) return false;
+    const auto fields = type.split(';');
+    if (fields.first().trimmed().compare("text/plain", Qt::CaseInsensitive) != 0) return false;
+    if (fields.size() == 1) return true;
+    if (fields.size() != 2) return false;
+    const auto parameter = fields[1].split('=');
+    if (parameter.size() != 2 || parameter[0].trimmed().compare("charset", Qt::CaseInsensitive) != 0) return false;
+    const auto charset = parameter[1].trimmed();
+    return charset.compare("utf-8", Qt::CaseInsensitive) == 0
+        || charset.compare("\"utf-8\"", Qt::CaseInsensitive) == 0;
+}
+bool readableType(const KeyringSecret &secret) {
+    // NativeAccount still validates the exact credential schema and scopes.
+    return secret.contentType == "application/json"
+        || (plainTextType(secret.contentType) && QJsonDocument::fromJson(secret.value).isObject());
 }
 struct Session {
     QDBusObjectPath path{QStringLiteral("/")};
@@ -108,8 +129,9 @@ Result SecretServiceStore::load() {
     const auto message = call(found.paths.first().path(), Api + "Item", "GetSecret", {QVariant::fromValue(session.path)});
     if (!reply(message, "(oayays)")) return {};
     auto secret = qdbus_cast<KeyringSecret>(message.arguments()[0]);
-    if (secret.session != session.path || !secret.parameters.isEmpty() || secret.contentType != "application/json"
-        || secret.value.isEmpty() || secret.value.size() > 8192) return {Status::Invalid, {}};
+    if (secret.session != session.path || !secret.parameters.isEmpty()
+        || secret.value.isEmpty() || secret.value.size() > 8192 || !readableType(secret))
+        return {Status::Invalid, {}};
     return {Status::Ready, secret.value};
 }
 Result SecretServiceStore::save(const QByteArray &value) {
