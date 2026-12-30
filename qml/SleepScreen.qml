@@ -42,7 +42,14 @@ Column {
         visible: screen.records.length > 0
         width: screen.width
         height: Math.max(48, implicitHeight)
-        model: [qsTr("Primary sleep")].concat(screen.records.map(r => r.origin + " · " + r.schedule))
+        model: {
+            const labels = [qsTr("Primary sleep")]
+            for (let i = 0; i < screen.records.length; ++i) {
+                const record = screen.records[i]
+                labels[i + 1] = record.origin + " · " + record.schedule
+            }
+            return labels
+        }
         currentIndex: screen.session + 1
         Accessible.name: qsTr("Sleep record")
         contentItem: Label {

@@ -708,6 +708,10 @@ private slots:
             QVERIFY(!otherStrip->isVisible());
         QVERIFY(!item("stepsSparkline"));
         QVERIFY(page("Sleep"));
+        auto picker = item("sleepSessionPicker"); QVERIFY(picker);
+        QTRY_COMPARE(picker->property("count").toInt(), 3);
+        QTRY_COMPARE(picker->property("currentIndex").toInt(), 0);
+        QTRY_COMPARE(picker->property("currentText").toString(), QStringLiteral("Primary sleep"));
         QTRY_VERIFY(item("sleepTransitionGraph") && item("sleepTransitionGraph")->isVisible());
         QVERIFY(item("sleepPeriod0"));
         for (const auto &mode : {"sleepChartDonut", "sleepChartStacked", "sleepChartTimeline", "sleepTextMode"}) {
@@ -727,10 +731,14 @@ private slots:
         QVERIFY(!item("sleepTransitionGraph")->isVisible());
         auto screen = item("sleepScreen"); QVERIFY(screen);
         QVERIFY(screen->setProperty("session", 1));
+        QTRY_COMPARE(picker->property("currentIndex").toInt(), 2);
+        QTRY_COMPARE(picker->property("currentText").toString(), QStringLiteral("Synthetic other · 01:00 – 02:00"));
         QTRY_VERIFY(item("sleepTimelineUnavailable")->isVisible());
         QTRY_VERIFY(!item("detailCards")->isVisible());
         QTRY_VERIFY(!item("sleepPeriod0"));
         QVERIFY(screen->setProperty("session", 0));
+        QTRY_COMPARE(picker->property("currentIndex").toInt(), 1);
+        QTRY_COMPARE(picker->property("currentText").toString(), QStringLiteral("Synthetic primary · 23:00 – 04:00"));
         QTRY_VERIFY(item("sleepPeriod0"));
         QVERIFY(page("History"));
         auto textMode = item("historyTextMode"); QVERIFY(textMode);
@@ -797,6 +805,7 @@ private slots:
         auto dialog = m_window->findChild<QObject *>("disconnectDialog"); QVERIFY(dialog);
         auto message = qobject_cast<QQuickItem *>(dialog->property("contentItem").value<QObject *>());
         QVERIFY(message);
+        QCOMPARE(message->objectName(), QStringLiteral("disconnectMessage"));
         for (const auto &size : {QSize(411, 411), QSize(549, 549), QSize(432, 960)}) {
             m_window->resize(size);
             QTRY_COMPARE(m_health->property("width").toInt(), size.width());

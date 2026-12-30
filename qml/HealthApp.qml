@@ -183,9 +183,8 @@ Item {
         implicitHeight: 220
         height: Math.min(implicitHeight, Math.max(1, root.height - 24))
         // The dialog still owns the label's width and measures wrapped text.
-        contentHeight: disconnectMessage.implicitHeight
+        contentHeight: disconnectDialog.contentItem ? disconnectDialog.contentItem.implicitHeight : 0
         contentItem: Label {
-            id: disconnectMessage
             objectName: "disconnectMessage"
             text: qsTr("Forget this connection and clear displayed health records. A new approval may be required.")
             textFormat: Text.PlainText
