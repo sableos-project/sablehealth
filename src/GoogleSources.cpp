@@ -140,16 +140,23 @@ void read(Summary &summary, const Context &context, const Fetch &fetch) {
     summary.sourceState = SourceState::Complete;
     QMap<QString, OriginGroup> groups;
     const auto reads = plans(summary.date);
+    summary.sourceExpected = reads.size();
     for (auto it = reads.cbegin(); it != reads.cend(); ++it) {
         const auto response = collectPages(it.value(), fetch, "dataPoints");
         if (response.status == 401 || response.status == 403) {
             summary.sourceState = SourceState::Denied;
+            summary.sourceHttpStatus = response.status;
             return;
         }
         Category category;
         if (response.status != 200 || response.issue != Issue::None
             || !decode(it.key(), summary.date, response, context.selected.value(it.key()), category)) {
             summary.sourceState = SourceState::Partial;
+            if (summary.sourceIssue == Issue::None) {
+                summary.sourceIssue = response.issue != Issue::None ? response.issue
+                    : response.status != 200 ? Issue::Http : Issue::InvalidResponse;
+                summary.sourceHttpStatus = response.status != 200 ? response.status : 0;
+            }
             continue;
         }
         commitCategory(summary, groups, it.key(), category);

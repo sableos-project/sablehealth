@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QStandardPaths>
+#include <QPromise>
 #include <utility>
 #include <algorithm>
 #include <QtConcurrent/QtConcurrentRun>
@@ -86,60 +87,136 @@ HealthModel::HealthModel(NativeAccount *account, Reader reader, QObject *parent)
     m_preferencesStatus = settings.status;
     m_widgets = m_preferences.widgets;
     if (m_summary.range.query.enabled && GoogleHealth::History::valid(m_summary.range.query)) m_query = m_summary.range.query;
+    notifyData();
+    connect(this, &HealthModel::sessionChanged, this, &HealthModel::statusChanged);
+    connect(this, &HealthModel::dataChanged, this, &HealthModel::stepProgressChanged);
+    connect(this, &HealthModel::preferencesChanged, this, &HealthModel::stepProgressChanged);
     m_refreshTimer.setInterval(30 * 60 * 1000);
     connect(&m_refreshTimer, &QTimer::timeout, this, &HealthModel::refresh);
     m_progressTimer.setInterval(1000);
-    connect(&m_progressTimer, &QTimer::timeout, this, &HealthModel::sessionChanged);
+    // A progress tick changes a caption, not every graph, model and delegate.
+    connect(&m_progressTimer, &QTimer::timeout, this, &HealthModel::statusChanged);
     connect(m_account, &NativeAccount::authorized, this, [this] {
         m_refreshTimer.start();
-        refresh();
+        requestRead();
     });
     connect(m_account, &NativeAccount::stateChanged, this, [this](const QString &message) {
         if (m_account->connected()) { m_status = message; emit sessionChanged(); return; }
         ++m_generation;
         m_cancel->store(true);
-        m_summary = {};
-        m_syncSummary.clear();
+        m_readQueued = false;
+        clearRecords();
         m_status = message;
         m_refreshTimer.stop();
         m_progressTimer.stop();
         emit sessionChanged();
     });
-    connect(&m_reader, &QFutureWatcher<GoogleHealth::Summary>::finished, this, [this] {
-        m_reading = false;
-        m_progressTimer.stop();
-        if (m_readGeneration != m_generation && connected()) {
-            refresh();
-            return;
-        }
-        if (m_readGeneration == m_generation && m_account->connected()) {
-            auto next = m_reader.result();
-            for (const auto &metric : next.metrics) {
-                if (metric.status == GoogleHealth::Status::Denied) {
-                    if (metric.httpStatus == 401 && m_account->remembered() && !m_retriedAccess) {
-                        m_retriedAccess = true;
-                        ++m_generation; m_cancel->store(true); m_summary = {}; m_syncSummary.clear();
-                        m_account->refreshAccess();
-                        emit sessionChanged();
-                        return;
-                    }
-                    m_status = QStringLiteral("Access changed · Connect again");
-                    m_account->disconnectAccount(m_status);
-                    m_summary = {};
-                    emit sessionChanged();
-                    return;
-                }
-                next.incomplete = next.incomplete || metric.status == GoogleHealth::Status::Held;
-            }
-            m_retriedAccess = false;
-            retainPrevious(m_summary, next);
-            m_syncSummary = next.incomplete ? QStringLiteral("Partial sync · %1s").arg(next.elapsedMs / 1000)
-                                           : QStringLiteral("Synced · %1s").arg(next.elapsedMs / 1000);
-            m_summary = std::move(next);
-            m_status.clear();
+    connect(&m_reader, &QFutureWatcher<GoogleHealth::Summary>::resultReadyAt, this, [this](int index) {
+        if (m_readGeneration != m_generation || !connected()) return;
+        const auto snapshot = m_reader.resultAt(index);
+        if (snapshot.provisional) publishDaily(snapshot);
+    });
+    connect(&m_reader, &QFutureWatcher<GoogleHealth::Summary>::finished, this, &HealthModel::finishRead);
+}
+
+void HealthModel::notifyData() {
+    m_metricRows.clear();
+    for (int id = 0; id < sh_widget_count(); ++id) m_metricRows.append(metric(id));
+    emit dataChanged();
+}
+
+void HealthModel::clearRecords() {
+    const bool hadData = sessionActive() || !m_summary.metrics.isEmpty();
+    m_dayCache.clear();
+    m_readBaseline = {};
+    m_summary = {};
+    m_syncSummary.clear();
+    if (hadData) notifyData();
+}
+
+QString HealthModel::syncCaption(const GoogleHealth::Summary &summary) const {
+    return (summary.incomplete ? QStringLiteral("Partial sync · %1s") : QStringLiteral("Synced · %1s"))
+        .arg(summary.elapsedMs / 1000);
+}
+
+void HealthModel::publishDaily(const GoogleHealth::Summary &snapshot) {
+    if (snapshot.date != selectedDate() || m_cancel->load()) return;
+    auto next = snapshot;
+    retainPrevious(m_readBaseline, next);
+    if (m_readBaseline.range.end == next.date && m_readBaseline.range.query == m_query) {
+        next.range = m_readBaseline.range;
+        next.range.stale = true;
+    }
+    m_summary = std::move(next);
+    notifyData();
+    emit sessionChanged();
+}
+
+void HealthModel::retainSnapshot() {
+    const auto today = QDate::currentDate();
+    for (auto it = m_dayCache.begin(); it != m_dayCache.end();)
+        if (it.key() != today && it.key() != today.addDays(-1)) it = m_dayCache.erase(it);
+        else ++it;
+    if (m_summary.date == today || m_summary.date == today.addDays(-1))
+        m_dayCache.insert(m_summary.date, m_summary);
+}
+
+void HealthModel::finishRead() {
+    m_reading = false;
+    m_progressTimer.stop();
+    if (m_readGeneration != m_generation || !connected()) {
+        m_readBaseline = {};
+        emit sessionChanged();
+        if (m_readQueued) requestRead();
+        return;
+    }
+    const auto future = m_reader.future();
+    if (future.resultCount() == 0) {
+        m_status = QStringLiteral("Google Health read did not complete");
+        m_readBaseline = {};
+        emit sessionChanged();
+        return;
+    }
+    auto next = future.resultAt(future.resultCount() - 1);
+    if (next.date != m_readDate || next.date != selectedDate() || next.provisional) {
+        m_readBaseline = {};
+        m_status = QStringLiteral("Google Health read did not return the selected date");
+        if (m_readDate != selectedDate()) {
+            m_summary = {}; m_syncSummary.clear();
+            notifyData(); emit recordDayChanged();
+            requestRead();
         }
         emit sessionChanged();
-    });
+        return;
+    }
+    for (const auto &metric : next.metrics) {
+        if (metric.status == GoogleHealth::Status::Denied) {
+            if (metric.httpStatus == 401 && m_account->remembered() && !m_retriedAccess) {
+                m_retriedAccess = true;
+                ++m_generation; m_cancel->store(true);
+                clearRecords();
+                m_account->refreshAccess();
+                emit sessionChanged();
+                return;
+            }
+            m_status = QStringLiteral("Access changed · Connect again");
+            clearRecords();
+            m_account->disconnectAccount(m_status);
+            emit sessionChanged();
+            return;
+        }
+        next.incomplete = next.incomplete || metric.status == GoogleHealth::Status::Held;
+    }
+    m_retriedAccess = false;
+    retainPrevious(m_readBaseline, next);
+    m_readBaseline = {};
+    m_syncSummary = syncCaption(next);
+    m_summary = std::move(next);
+    retainSnapshot();
+    m_status.clear();
+    notifyData();
+    emit sessionChanged();
+    if (m_readQueued) requestRead();
 }
 
 HealthModel::~HealthModel() {
@@ -168,9 +245,16 @@ void HealthModel::connectGooglePath(const QString &path) {
     connectGoogle(QDir::isAbsolutePath(path) && QFileInfo(path).isFile() ? QUrl::fromLocalFile(path) : QUrl{});
 }
 
+void HealthModel::requestRead() {
+    if (!connected()) return;
+    m_readQueued = true;
+    if (!busy()) refresh();
+}
+
 void HealthModel::refresh() {
     if (!connected() || busy())
         return;
+    m_readQueued = false;
     m_readGeneration = m_generation;
     auto token = m_account->token();
     m_cancel = std::make_shared<std::atomic_bool>(false);
@@ -178,26 +262,37 @@ void HealthModel::refresh() {
     m_status = QStringLiteral("Refreshing Google Health");
     const auto fetch = m_fetch;
     const auto query = m_query;
-    const auto date = QDate::currentDate().addDays(-m_dayOffset);
+    const auto date = selectedDate();
+    m_readDate = date;
     if (m_summary.date.isValid() && m_summary.date != date) {
         m_summary = {};
         m_syncSummary.clear();
+        notifyData();
+        emit recordDayChanged();
     }
+    m_readBaseline = m_summary;
     m_elapsed.start();
     m_reading = true;
     m_progressTimer.start();
-    emit recordDayChanged();
-    m_reader.setFuture(QtConcurrent::run([token, cancelled, fetch, date, query]() mutable {
-        const auto result = fetch ? fetch(date, token, cancelled)
-            : GoogleHealth::fetchSession(date, token, [cancelled] { return cancelled->load(); }, query);
+    m_reader.setFuture(QtConcurrent::run([token, cancelled, fetch, date, query](QPromise<GoogleHealth::Summary> &promise) mutable {
+        const auto progress = [&](const GoogleHealth::Summary &snapshot) {
+            if (!cancelled->load()) promise.addResult(snapshot);
+        };
+        auto result = fetch ? fetch(date, token, cancelled)
+            : GoogleHealth::fetchSession(date, token, [cancelled] { return cancelled->load(); }, query, progress);
         token.fill('\0');
-        return result;
+        promise.addResult(std::move(result));
     }));
     emit sessionChanged();
 }
 
-QString HealthModel::recordDate() const {
-    return QDate::currentDate().addDays(-m_dayOffset).toString(Qt::ISODate);
+QDate HealthModel::selectedDate() const { return QDate::currentDate().addDays(-m_dayOffset); }
+
+QString HealthModel::recordDate() const { return selectedDate().toString(Qt::ISODate); }
+
+bool HealthModel::needsRange() const {
+    return m_query.enabled && (!(m_summary.range.query == m_query) || m_summary.range.end != selectedDate()
+                               || m_summary.range.issue != GoogleHealth::Issue::None || m_summary.range.partial);
 }
 
 void HealthModel::setRecordDayOffset(int offset) {
@@ -206,12 +301,15 @@ void HealthModel::setRecordDayOffset(int offset) {
     m_dayOffset = offset;
     ++m_generation;
     m_cancel->store(true);
-    m_summary = {};
+    m_readQueued = false;
+    m_readBaseline = {};
+    m_summary = connected() ? m_dayCache.value(selectedDate()) : GoogleHealth::Summary{};
     m_status.clear();
-    m_syncSummary.clear();
+    m_syncSummary = sessionActive() ? QStringLiteral("Session snapshot · ") + syncCaption(m_summary) : QString{};
     emit recordDayChanged();
+    notifyData();
     emit sessionChanged();
-    refresh();
+    if (connected() && (!sessionActive() || m_summary.incomplete || needsRange())) requestRead();
 }
 
 QVariantList HealthModel::heartRateZones(int maximum, int resting) const {
@@ -233,8 +331,11 @@ void HealthModel::seedSession(GoogleHealth::Summary summary) {
 bool HealthModel::sessionActive() const { return m_summary.date.isValid(); }
 
 QString HealthModel::sessionStatus() const {
-    if (m_reading)
-        return QStringLiteral("Syncing Google Health · %1 · %2s").arg(recordDate()).arg(m_elapsed.elapsed() / 1000);
+    if (m_reading) {
+        if (m_readGeneration != m_generation) return QStringLiteral("Switching record view · finishing previous read");
+        const auto phase = m_summary.provisional ? QStringLiteral("Syncing origins and history") : QStringLiteral("Syncing Google Health");
+        return QStringLiteral("%1 · %2 · %3s").arg(phase, recordDate()).arg(m_elapsed.elapsed() / 1000);
+    }
     if (!m_status.isEmpty())
         return m_status;
     if (!sessionActive())
@@ -250,13 +351,26 @@ QString HealthModel::sessionStatus() const {
 QString HealthModel::sourceNote() const {
     using GoogleHealth::SourceState;
     if (!sessionActive()) return QStringLiteral("Record origins appear after Google sync");
-    if (m_summary.sourceState == SourceState::NotRead) return QStringLiteral("Record origins not read");
+    if (m_summary.sourceState == SourceState::NotRead)
+        return m_summary.provisional ? QStringLiteral("Daily data ready · reading record origins") : QStringLiteral("Record origins not read");
     if (m_summary.sourceState == SourceState::Denied) return QStringLiteral("Source access not granted");
     auto text = m_summary.sourceState == SourceState::Partial ? QStringLiteral("Origin details incomplete · ") : QString{};
     text += QStringLiteral("%1 datasets checked · %2 records").arg(m_summary.sourceCategories).arg(m_summary.sourceRecordCount);
     if (m_summary.unknownOrigins) text += QStringLiteral(" · %1 origins not reported").arg(m_summary.unknownOrigins);
     if (m_summary.omittedOrigins) text += QStringLiteral(" · %1 more origin groups").arg(m_summary.omittedOrigins);
+    if (m_summary.sourceIssue != GoogleHealth::Issue::None)
+        text += QStringLiteral(" · ") + GoogleHealth::issueText({GoogleHealth::Status::Held, -1, false, m_summary.sourceIssue, m_summary.sourceHttpStatus});
     return text;
+}
+
+QString HealthModel::syncCoverage() const {
+    if (!sessionActive()) return {};
+    int checked = 0;
+    for (const auto &metric : m_summary.metrics)
+        if (!metric.stale && metric.status != GoogleHealth::Status::Held && metric.status != GoogleHealth::Status::Denied) ++checked;
+    const auto daily = QStringLiteral("Daily categories: %1 of %2 checked").arg(checked).arg(m_summary.metrics.size());
+    if (m_summary.sourceExpected == 0) return daily;
+    return daily + QStringLiteral(" · Origins: %1 of %2 checked").arg(m_summary.sourceCategories).arg(m_summary.sourceExpected);
 }
 
 QVariantList HealthModel::sourceOrigins() const {
@@ -291,11 +405,12 @@ QString HealthModel::sourceSleepNote() const {
 }
 
 void HealthModel::clearSession() {
+    ++m_generation;
+    m_cancel->store(true);
+    m_readQueued = false;
+    clearRecords();
     m_account->disconnectAccount();
-    if (sessionActive()) {
-        m_summary = {};
-        emit sessionChanged();
-    }
+    emit sessionChanged();
 }
 
 QVariantList HealthModel::dashboardSlots() const { return m_widgets; }

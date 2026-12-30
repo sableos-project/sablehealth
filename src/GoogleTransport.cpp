@@ -80,6 +80,7 @@ private:
         const auto &plan = plans[index];
         QNetworkRequest request(plan.url);
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+        request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
         request.setRawHeader("Authorization", "Bearer " + token);
         request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
         request.setRawHeader("Accept", "application/json");
@@ -131,6 +132,17 @@ private:
 Transport::Transport(QNetworkAccessManager &manager, QByteArray token, std::function<bool()> cancelled, ReadLimits limits)
     : m_manager(manager), m_token(std::move(token)), m_cancelled(std::move(cancelled)), m_limits(limits) {
     m_budget.start();
+    m_phaseEnd = m_limits.totalMs;
+}
+
+void Transport::beginPhase(int budgetMs) {
+    m_phaseEnd = qMin(qint64(m_limits.totalMs), m_budget.elapsed() + qMax(0, budgetMs));
+    // A plan which was never completed due to a phase ceiling may be needed
+    // independently by the selected history window. Do not reuse that failure.
+    for (auto it = m_cache.begin(); it != m_cache.end();) {
+        if (it->issue == Issue::TimeLimit) it = m_cache.erase(it);
+        else ++it;
+    }
 }
 
 QByteArray Transport::key(const Request &plan) { return plan.url.toEncoded() + '\n' + plan.body; }
@@ -138,12 +150,12 @@ QByteArray Transport::key(const Request &plan) { return plan.url.toEncoded() + '
 Issue Transport::stopReason() const {
     if (m_cancelled && m_cancelled())
         return Issue::Cancelled;
-    return m_budget.elapsed() >= m_limits.totalMs ? Issue::TimeLimit : Issue::None;
+    return m_budget.elapsed() >= m_phaseEnd ? Issue::TimeLimit : Issue::None;
 }
 
 QList<Response> Transport::batch(const QList<Request> &plans) {
     Batch reader(m_manager, m_token, m_limits, [this] { return stopReason(); }, m_requests, m_denied);
-    return reader.run(plans, int(qMax<qint64>(0, m_limits.totalMs - m_budget.elapsed())));
+    return reader.run(plans, int(qMax<qint64>(0, m_phaseEnd - m_budget.elapsed())));
 }
 
 void Transport::preload(const QList<Request> &plans) {

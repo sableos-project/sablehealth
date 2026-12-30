@@ -26,6 +26,7 @@
 namespace {
 bool useTestAccount = false;
 std::atomic_int refreshCalls{0};
+std::atomic_bool changingSnapshots{false};
 }
 class UiTest final : public QObject {
     Q_OBJECT
@@ -40,7 +41,8 @@ class UiTest final : public QObject {
     static bool physicalVisualRoute() {
         return qEnvironmentVariableIsSet("SABLEHEALTH_PHYSICAL_ROUTE")
             && QGuiApplication::platformName() == QStringLiteral("wayland")
-            && QByteArray(QTest::currentTestFunction()) == QByteArrayLiteral("deviceVisualRoutes");
+            && (QByteArray(QTest::currentTestFunction()) == QByteArrayLiteral("deviceVisualRoutes")
+                || QByteArray(QTest::currentTestFunction()) == QByteArrayLiteral("sharedSnapshotNavigation"));
     }
 
     bool load(GoogleHealth::Summary summary = {}) {
@@ -226,6 +228,7 @@ private slots:
     void cleanup() {
         m_engine.reset();
         useTestAccount = false;
+        changingSnapshots = false;
         m_window = nullptr;
         m_health = nullptr;
         m_model = nullptr;
@@ -771,6 +774,77 @@ private slots:
         QTRY_VERIFY(!m_model->connected() && !m_model->sessionActive());
     }
 
+    void sharedSnapshotNavigation() {
+        useTestAccount = true; changingSnapshots = true; refreshCalls = 0;
+        QVERIFY(load());
+        if (physicalVisualRoute()) QTRY_VERIFY_WITH_TIMEOUT(m_window->isExposed(), 10000);
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write(R"({"installed":{"client_id":"synthetic.apps.googleusercontent.com"}})"); client.flush();
+        m_model->connectGoogle(QUrl::fromLocalFile(client.fileName()));
+        QTRY_VERIFY(m_model->connected() && !m_model->busy() && m_model->sessionActive());
+        QCOMPARE(refreshCalls.load(), 1);
+
+        auto assertCard = [&](const char *container, int id) {
+            auto root = item(container); QVERIFY(root);
+            auto card = findItem(root, QStringLiteral("metricCard%1").arg(id)); QVERIFY(card);
+            auto label = card->findChild<QQuickItem *>("metricValue"); QVERIFY(label);
+            QTRY_COMPARE(label->property("text").toString(), m_model->metric(id).value("value").toString());
+            QVERIFY(label->isVisible());
+        };
+        auto verifyPages = [&] {
+            QVERIFY(page("Dashboard")); assertCard("dashboardCards", 0);
+            QVERIFY(page("Sleep")); assertCard("detailCards", 2);
+            QTRY_VERIFY(item("sleepPeriod0") && item("sleepPeriod0")->isVisible());
+            QVERIFY(page("Move")); assertCard("detailCards", 0);
+            auto steps = item("stepsHistory"); QVERIFY(steps);
+            QTRY_COMPARE(samples(steps), m_model->history(0));
+            QVERIFY(page("Vitals")); assertCard("detailCards", 1);
+            auto heart = item("restingHistory"); QVERIFY(heart);
+            QTRY_COMPARE(samples(heart), m_model->history(1));
+            QVERIFY(page("Trends"));
+            QTRY_COMPARE(samples(steps), m_model->history(0));
+            QTRY_COMPARE(samples(heart), m_model->history(1));
+            QVERIFY(page("Sources"));
+            auto count = item("syncCoverage"); QVERIFY(count && count->isVisible());
+            QTRY_VERIFY(count->property("text").toString().contains("Origins: 8 of 8"));
+        };
+        verifyPages(); QCOMPARE(refreshCalls.load(), 1);
+        const auto today = m_model->metric(0).value("value");
+        QVERIFY(page("Dashboard"));
+        auto yesterday = item("quickDay1"); QVERIFY(yesterday);
+        QVERIFY(QMetaObject::invokeMethod(yesterday, "clicked"));
+        QTRY_VERIFY(!m_model->busy() && m_model->sessionActive());
+        QCOMPARE(refreshCalls.load(), 2);
+        QVERIFY(m_model->metric(0).value("value") != today);
+        verifyPages(); QCOMPARE(refreshCalls.load(), 2);
+        QVERIFY(page("Dashboard"));
+        auto todayControl = item("quickDay0"); QVERIFY(todayControl);
+        QVERIFY(QMetaObject::invokeMethod(todayControl, "clicked"));
+        QTRY_COMPARE(m_model->metric(0).value("value"), today);
+        verifyPages(); QCOMPARE(refreshCalls.load(), 2);
+
+        // One sync from Sources updates every retained screen, without a per-screen fetch.
+        auto sync = item("syncNowButton"); QVERIFY(sync && sync->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(sync, "clicked"));
+        QTRY_VERIFY(!m_model->busy());
+        QCOMPARE(refreshCalls.load(), 3);
+        QVERIFY(m_model->metric(0).value("value") != today);
+        verifyPages(); QCOMPARE(refreshCalls.load(), 3);
+        for (int round = 0; round < 4; ++round) {
+            QVERIFY(page("Vitals"));
+            const int before = refreshCalls.load();
+            QVERIFY(QMetaObject::invokeMethod(m_health, "refreshView"));
+            QVERIFY(page("Sleep")); QTest::qWait(20);
+            QVERIFY(page("Move")); QTest::qWait(20);
+            QVERIFY(page("Vitals"));
+            QTRY_VERIFY(!m_model->busy()); QTRY_COMPARE(refreshCalls.load(), before + 1);
+            assertCard("detailCards", 1);
+            auto chart = item("restingHistory"); QVERIFY(chart);
+            QTRY_COMPARE(samples(chart), m_model->history(1));
+            m_window->requestUpdate(); QTest::qWait(30);
+        }
+    }
+
     // The same UI binary can route through every screen on the physical compositor.
     // No real account, keyring, health records or system-level screenshots are used.
     void deviceVisualRoutes() {
@@ -846,10 +920,21 @@ int main(int argc, char **argv) {
             });
             network->setParent(account);
             auto *model = new HealthModel(account, [](QDate date, const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
-                ++refreshCalls;
+                const int attempt = ++refreshCalls;
                 QThread::msleep(80);
                 auto summary = liveFixture();
                 summary.date = date;
+                if (changingSnapshots.load()) {
+                    const int value = (date == QDate::currentDate() ? 1000 : 2000) + attempt;
+                    summary.metrics[0] = {GoogleHealth::Status::Available, value};
+                    summary.metrics[1] = {GoogleHealth::Status::Available, 60 + attempt};
+                    summary.history[0][0] = value;
+                    summary.history[1][0] = 60 + attempt;
+                    summary.primaryTimeline = timelineFixture();
+                    summary.sleepRecords = {{"Synthetic primary", "23:00 – 04:00", 240, true, summary.primaryTimeline}};
+                    summary.sourceState = GoogleHealth::SourceState::Complete;
+                    summary.sourceCategories = summary.sourceExpected = 8;
+                }
                 return summary;
             }, engine);
             account->setParent(model);

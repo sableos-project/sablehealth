@@ -31,9 +31,18 @@ class HealthModel : public QObject {
     Q_PROPERTY(QString rangeUnit READ rangeUnit NOTIFY sessionChanged)
     Q_PROPERTY(int rangePlot READ rangePlot NOTIFY sessionChanged)
     Q_PROPERTY(QString rangeStatus READ rangeStatus NOTIFY sessionChanged)
-    Q_PROPERTY(QVariantList rangeRows READ rangeRows NOTIFY sessionChanged)
-    Q_PROPERTY(bool sessionActive READ sessionActive NOTIFY sessionChanged)
-    Q_PROPERTY(QString sessionStatus READ sessionStatus NOTIFY sessionChanged)
+    Q_PROPERTY(QVariantList rangeRows READ rangeRows NOTIFY dataChanged)
+    Q_PROPERTY(bool sessionActive READ sessionActive NOTIFY dataChanged)
+    Q_PROPERTY(QString sessionStatus READ sessionStatus NOTIFY statusChanged)
+    Q_PROPERTY(QVariantList metricRows READ metricRows NOTIFY dataChanged)
+    Q_PROPERTY(QVariantList stageSegments READ sleepSegments NOTIFY dataChanged)
+    Q_PROPERTY(QVariantMap primarySleepTimeline READ primarySleepTimeline NOTIFY dataChanged)
+    Q_PROPERTY(QVariantList stepsHistory READ stepsHistory NOTIFY dataChanged)
+    Q_PROPERTY(QVariantList restingHistory READ restingHistory NOTIFY dataChanged)
+    Q_PROPERTY(bool stepsHistoryStale READ stepsHistoryStale NOTIFY dataChanged)
+    Q_PROPERTY(bool restingHistoryStale READ restingHistoryStale NOTIFY dataChanged)
+    Q_PROPERTY(double stepGoalProgress READ stepProgress NOTIFY stepProgressChanged)
+    Q_PROPERTY(QString syncCoverage READ syncCoverage NOTIFY dataChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY sessionChanged)
     Q_PROPERTY(bool connected READ connected NOTIFY sessionChanged)
     Q_PROPERTY(bool remembered READ remembered NOTIFY sessionChanged)
@@ -43,10 +52,10 @@ class HealthModel : public QObject {
     Q_PROPERTY(QString defaultGoogleClientPath READ defaultGoogleClientPath CONSTANT)
     Q_PROPERTY(int recordDayOffset READ recordDayOffset WRITE setRecordDayOffset NOTIFY recordDayChanged)
     Q_PROPERTY(QString recordDate READ recordDate NOTIFY recordDayChanged)
-    Q_PROPERTY(QString sourceNote READ sourceNote NOTIFY sessionChanged)
-    Q_PROPERTY(QVariantList sourceOrigins READ sourceOrigins NOTIFY sessionChanged)
-    Q_PROPERTY(QVariantList sourceSleepRecords READ sourceSleepRecords NOTIFY sessionChanged)
-    Q_PROPERTY(QString sourceSleepNote READ sourceSleepNote NOTIFY sessionChanged)
+    Q_PROPERTY(QString sourceNote READ sourceNote NOTIFY dataChanged)
+    Q_PROPERTY(QVariantList sourceOrigins READ sourceOrigins NOTIFY dataChanged)
+    Q_PROPERTY(QVariantList sourceSleepRecords READ sourceSleepRecords NOTIFY dataChanged)
+    Q_PROPERTY(QString sourceSleepNote READ sourceSleepNote NOTIFY dataChanged)
 
 public:
     using Reader = std::function<GoogleHealth::Summary(QDate, const QByteArray &, const std::shared_ptr<std::atomic_bool> &)>;
@@ -66,6 +75,7 @@ public:
     Q_INVOKABLE QString widgetAvailability(int id) const;
     Q_INVOKABLE bool visualSupported(int id) const { return sh_style_valid(id, 1); }
     Q_INVOKABLE void openHistory();
+    Q_INVOKABLE void closeHistory();
     QVariantList rangeMetrics() const;
     int rangeMetric() const { return m_query.metric; }
     int rangeMetricIndex() const;
@@ -100,6 +110,13 @@ public:
     QVariantList dashboardSlots() const;
     QStringList catalog() const;
     Q_INVOKABLE QVariantMap metric(int id, bool live = true) const;
+    QVariantList metricRows() const { return m_metricRows; }
+    QVariantMap primarySleepTimeline() const { return sleepTimeline(); }
+    QVariantList stepsHistory() const { return history(0); }
+    QVariantList restingHistory() const { return history(1); }
+    bool stepsHistoryStale() const { return historyStale(0); }
+    bool restingHistoryStale() const { return historyStale(1); }
+    QString syncCoverage() const;
     Q_INVOKABLE QVariantList history(int series) const;
     Q_INVOKABLE bool historyStale(int series) const { return m_summary.staleHistory.contains(series); }
     Q_INVOKABLE QVariantList sleepSegments() const;
@@ -109,20 +126,37 @@ public:
 signals:
     void preferencesChanged();
     void sessionChanged();
+    void statusChanged();
+    void dataChanged();
+    void stepProgressChanged();
     void dashboardSlotsChanged();
     void recordDayChanged();
 
 private:
     bool commitPreferences(const Preferences::State &state);
     void changeRange(GoogleHealth::HistoryQuery query);
+    void requestRead();
+    void notifyData();
+    void clearRecords();
+    void finishRead();
+    void publishDaily(const GoogleHealth::Summary &snapshot);
+    void retainSnapshot();
+    bool needsRange() const;
+    QDate selectedDate() const;
+    QString syncCaption(const GoogleHealth::Summary &summary) const;
     Preferences::State m_preferences;
     QString m_preferencesFile = Preferences::path();
     QString m_preferencesStatus;
     GoogleHealth::HistoryQuery m_query;
     bool m_reading = false;
     bool m_retriedAccess = false;
+    bool m_readQueued = false;
     QVariantList m_widgets;
+    QVariantList m_metricRows;
     GoogleHealth::Summary m_summary;
+    GoogleHealth::Summary m_readBaseline;
+    QMap<QDate, GoogleHealth::Summary> m_dayCache;
+    QDate m_readDate;
     NativeAccount *m_account;
     Reader m_fetch;
     QFutureWatcher<GoogleHealth::Summary> m_reader;

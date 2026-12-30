@@ -143,6 +143,7 @@ protected:
         Q_ASSERT(request.url().host() == "health.googleapis.com");
         Q_ASSERT(request.rawHeader("Authorization") == "Bearer synthetic.token");
         Q_ASSERT(request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt() == QNetworkRequest::ManualRedirectPolicy);
+        Q_ASSERT(!request.attribute(QNetworkRequest::Http2AllowedAttribute).toBool());
         Q_ASSERT(operation == (outgoing ? PostOperation : GetOperation));
         const auto response = handler ? handler(request, outgoing ? outgoing->readAll() : QByteArray{})
                                       : Response{calls == denyAt ? 401 : status, payload};
@@ -291,6 +292,65 @@ private slots:
                 QVERIFY(summary.range.points.isEmpty() && summary.history.isEmpty());
                 QVERIFY(summary.origins.isEmpty() && summary.stageTotals.isEmpty());
             }
+        }
+    }
+
+    void phaseBudgetLeavesTimeForLaterReadsAndRetainsAbsoluteCeiling() {
+        FakeManager manager; manager.delay = 80;
+        Transport transport(manager, "synthetic.token", {}, {100, 400});
+        const auto daily = request(0, Day);
+        const auto origin = request(2, Day);
+        transport.beginPhase(15);
+        transport.preload({daily});
+        QCOMPARE(transport.fetch(daily).issue, Issue::TimeLimit);
+        QCOMPARE(manager.active, 0);
+        QCOMPARE(manager.calls, 1);
+        manager.delay = 0;
+        transport.beginPhase(200);
+        transport.preload({origin});
+        QCOMPARE(transport.fetch(origin).status, 200);
+        QCOMPARE(transport.fetch(daily).status, 200);
+        QCOMPARE(manager.calls, 3);
+        QCOMPARE(manager.active, 0);
+        QVERIFY(manager.peak <= 3);
+
+        FakeManager slow; slow.delay = 200;
+        Transport capped(slow, "synthetic.token", {}, {100, 20});
+        capped.beginPhase(1000);
+        QCOMPARE(capped.fetch(daily).issue, Issue::TimeLimit);
+        const int attempts = slow.calls;
+        QTest::qWait(25); // Allow the absolute ceiling to expire even on a coarse timer.
+        capped.beginPhase(1000);
+        QCOMPARE(capped.fetch(origin).issue, Issue::TimeLimit);
+        QCOMPARE(slow.calls, attempts);
+    }
+
+    void dailySnapshotPrecedesOriginReadsAndLateDenialStillClears() {
+        for (const int denyAt : {0, 16}) {
+            FakeManager manager; manager.denyAt = denyAt;
+            int published = 0;
+            const auto result = fetchSession(Day, "synthetic.token", manager, {}, {}, {},
+                [&](const Summary &snapshot) {
+                    ++published;
+                    QVERIFY(snapshot.provisional);
+                    QCOMPARE(snapshot.date, Day);
+                    QCOMPARE(snapshot.sourceState, SourceState::NotRead);
+                    QCOMPARE(snapshot.sourceExpected, 8);
+                    QCOMPARE(manager.calls, 15);
+                    QCOMPARE(snapshot.metrics.size(), 13);
+                });
+            QCOMPARE(published, 1);
+            QVERIFY(!result.provisional);
+            if (denyAt) {
+                QCOMPARE(result.metrics.value(0).status, Status::Denied);
+                QCOMPARE(result.metrics.value(0).httpStatus, 401);
+                QVERIFY(result.history.isEmpty() && result.origins.isEmpty());
+            } else {
+                QCOMPARE(result.sourceState, SourceState::Complete);
+                QCOMPARE(result.sourceCategories, 8);
+                QCOMPARE(manager.calls, 23);
+            }
+            QVERIFY(manager.peak <= 3 && manager.active == 0);
         }
     }
 
@@ -904,8 +964,8 @@ private slots:
         QVERIFY(issueText({Status::Held, -1, false, Issue::Network}).contains("Network"));
         QVERIFY(issueText({Status::Held, -1, false, Issue::TimeLimit}).contains("time limit"));
         QVERIFY(!fetchSession(Day, "synthetic.token", cancel, {}, {0, 100}).date.isValid());
-        QVERIFY(!fetchSession(Day, "synthetic.token", cancel, {}, {8001, 45001}).date.isValid());
-        QVERIFY(!fetchSession(Day, "synthetic.token", cancel, {}, {10, 45001}).date.isValid());
+        QVERIFY(!fetchSession(Day, "synthetic.token", cancel, {}, {ReadLimits::MaxRequestMs + 1, ReadLimits::MaxTotalMs}).date.isValid());
+        QVERIFY(!fetchSession(Day, "synthetic.token", cancel, {}, {10, ReadLimits::MaxTotalMs + 1}).date.isValid());
         FakeManager offline;
         offline.status = 0;
         QCOMPARE(fetchSession(Day, "synthetic.token", offline).metrics.value(0).issue, Issue::Network);

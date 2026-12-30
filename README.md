@@ -22,6 +22,10 @@ Missing readings stay missing. Source labels are Google's reported upload origin
 
 Titan 2 returned a plain-text MIME classification for the existing JSON credential despite successful keyring lookup and retrieval. The reader accepts only JSON MIME or a bounded plain-text/UTF-8 MIME variant containing a JSON object. The credential schema, exact scope and linked-profile checks are unchanged; writes still use application/json. Closing or updating requires no manual keyring changes. Actual live acceptance remains pending on this correction.
 
+## SH-N3 R4 shared sync (pending acceptance)
+
+One selected-date sync feeds Dashboard, Sleep, Move, Vitals, Trends and Sources. Today/Yesterday select or automatically load that date, with completed results reused in memory during the active session. No screen requires a separate refresh. Daily/overview data appears before slower origin and optional history phases finish; Sources reports checked-category counts and fixed partial-read reasons. See SH_N3.md for the bounded phase deadlines and the unresolved device-reboot acceptance hold.
+
 ## Development
 
 Run bash tools/preflight.sh with the dependencies in .github/workflows/quality.yml. Credential-store tests run against a synthetic Secret Service on a private D-Bus session, including real wire serialization and locked/error paths. Host tests and images are synthetic-only and are not physical acceptance. Secret Service calls run on a serialized worker, with bounded D-Bus deadlines; generation cancellation prevents old completions from reactivating a disconnected account.
@@ -29,7 +33,7 @@ Run bash tools/preflight.sh with the dependencies in .github/workflows/quality.y
 ## Where builds happen
 GitHub Actions on Ubuntu 24.04 builds and tests the independent Linux x86_64 executable. The workflow stages a development bundle; it is not an ARM64 phone package. Local Linux can run the same CMake/preflight commands. A macOS Qt/Rust developer build is possible from this source but is not qualified by the Linux CI results.
 
-On ai-g732, the SH-N3 R3 ZIP runner resolves the owner-observed local `sable-q25-shell:latest` tag once, verifies its immutable image identity and Qt 6.12.1 layout, then uses `tools/docker_build.py` to cross-build an ARM64 Alpine/musl development bundle. No SDK image is pulled, rebuilt or retagged. The command needs a clean Git checkout, writes a fresh output directory and records the source/image/toolchain identities. Without `--build`, it only inspects and prints the plan. See [Docker build instructions](packaging/README.md) for the exact setup and receipts.
+On ai-g732, the SH-N3 R4 ZIP runner resolves the owner-observed local `sable-q25-shell:latest` tag once, verifies its immutable image identity and Qt 6.12.1 layout, then uses `tools/docker_build.py` to cross-build an ARM64 Alpine/musl development bundle. No SDK image is pulled, rebuilt or retagged. The command needs a clean Git checkout, writes a fresh output directory and records the source/image/toolchain identities. Without `--build`, it only inspects and prints the plan. See [Docker build instructions](packaging/README.md) for the exact setup and receipts.
 
 The independent app build does not invoke the Q25 OS builder or Titan 2 modem/system/image/update commands. SableOS-native launcher, permissions, signing, installation and rollback remain a separate 1.0 integration review. Target compilation does not establish runtime acceptance on Q25, Titan 2 or Pixel 7.
 

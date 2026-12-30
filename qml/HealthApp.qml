@@ -31,7 +31,7 @@ Item {
     readonly property color inkColor: dark ? "#FFFFFF" : "#12171C"
     readonly property color secondaryColor: dark ? "#A6A6A6" : "#515B66"
     readonly property color accentColor: dark ? "#2E9BD6" : "#1A6FA0"
-    readonly property var smokeMetric: HealthModel.metric(0, HealthModel.sessionActive)
+    readonly property var smokeMetric: HealthModel.metricRows[0]
     readonly property var primaryPages: ["Dashboard", "Sleep", "Move", "Vitals", "Trends"]
     readonly property var detailIds: page === "Sleep" ? [2, 3, 10, 11] :
         page === "Move" ? [0, 6, 7, 8, 9] :
@@ -50,6 +50,7 @@ Item {
             draftStyles = [styles[0], styles[1], styles[2], styles[3]]
             selectionMessage = ""
         }
+        if (page === "History" && name !== "History") HealthModel.closeHistory()
         if (name === "History") HealthModel.openHistory()
         page = name
         scroll.contentY = 0
@@ -588,6 +589,7 @@ Item {
                         ActionButton {
                             visible: HealthModel.connected
                             objectName: "syncNowButton"
+                            width: Math.min(sourceColumn.width, 160)
                             text: HealthModel.busy ? qsTr("Syncing…") : qsTr("Sync now")
                             enabled: !HealthModel.busy
                             ink: root.inkColor
@@ -598,11 +600,21 @@ Item {
                         ActionButton {
                             visible: HealthModel.connected || HealthModel.remembered || HealthModel.sessionActive || HealthModel.busy
                             objectName: "disconnectButton"
+                            width: Math.min(sourceColumn.width, 160)
                             text: qsTr("Disconnect")
                             ink: root.inkColor
                             surface: root.surfaceColor
                             accent: root.accentColor
                             onClicked: disconnectDialog.open()
+                        }
+                        Label {
+                            objectName: "syncCoverage"
+                            visible: HealthModel.sessionActive
+                            width: sourceColumn.width
+                            text: HealthModel.syncCoverage
+                            color: root.secondaryColor
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
                         }
                         Label {
                             visible: HealthModel.sessionActive
@@ -622,7 +634,7 @@ Item {
                             color: root.secondaryColor
                         }
                         Repeater {
-                            model: HealthModel.sourceOrigins
+                            model: root.page === "Sources" ? HealthModel.sourceOrigins : []
                             delegate: OriginCard {
                                 required property var modelData
                                 required property int index
@@ -666,7 +678,7 @@ Item {
                         color: root.secondaryColor
                     }
                     Repeater {
-                        model: HealthModel.sourceSleepRecords
+                        model: sleepOrigins.visible ? HealthModel.sourceSleepRecords : []
                         delegate: OriginCard {
                             required property var modelData
                             required property int index

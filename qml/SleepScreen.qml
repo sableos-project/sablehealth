@@ -16,17 +16,18 @@ Column {
     property string chartMode: "Timeline"
     property int journalPage: 0
     readonly property int pageSize: 24
-    readonly property var records: HealthModel.sourceSleepRecords
-    readonly property var timeline: HealthModel.sessionActive ? HealthModel.sleepTimeline(session) : ({})
+    readonly property var records: visible ? HealthModel.sourceSleepRecords : []
+    readonly property var timeline: visible && HealthModel.sessionActive
+        ? (session === -1 ? HealthModel.primarySleepTimeline : HealthModel.sleepTimeline(session)) : ({})
     readonly property var periods: timeline.periods || []
     readonly property var visiblePeriods: periods.slice(journalPage * pageSize, (journalPage + 1) * pageSize)
     function resetSession() { session = -1; journalPage = 0 }
     Connections {
         target: HealthModel
         function onRecordDayChanged() { screen.resetSession() }
-        function onSessionChanged() {
+        function onDataChanged() {
             // A replacement list may reorder records; never silently keep a different record selected.
-            if (HealthModel.busy || !HealthModel.sessionActive) screen.resetSession()
+            screen.resetSession()
         }
     }
     function closeDropdown() {

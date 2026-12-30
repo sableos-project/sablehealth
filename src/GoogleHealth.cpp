@@ -367,8 +367,9 @@ SleepTimeline parseSleepTimeline(const QJsonObject &sleep) {
     return result;
 }
 
-void denySummary(Summary &summary) {
-    for (auto &entry : summary.metrics) entry = {Status::Denied, -1};
+void denySummary(Summary &summary, int httpStatus) {
+    for (const auto id : Specs.keys())
+        summary.metrics[id] = {Status::Denied, -1, false, Issue::Http, httpStatus};
     summary.history.clear();
     summary.descriptions.clear();
     summary.origins.clear();
@@ -462,9 +463,7 @@ static Summary readData(QDate date, const Fetch &fetch, Sources::Context *contex
     for (const auto id : Specs.keys()) {
         const auto response = collect(request(id, date), fetch, sh_provider_kind(id) == 0 ? "rollupDataPoints" : "dataPoints");
         if (response.status == 401 || response.status == 403) {
-            result.metrics.clear();
-            for (const auto key : Specs.keys())
-                result.metrics.insert(key, {Status::Denied, -1});
+            denySummary(result, response.status);
             break;
         }
         auto metric = parse(id, date, response);
@@ -553,11 +552,14 @@ Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager 
 }
 
 Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager,
-                     const std::function<bool()> &cancelled, ReadLimits limits, HistoryQuery query) {
-    if (!validToken(token) || !date.isValid() || limits.requestMs < 1 || limits.requestMs > 8000
-        || limits.totalMs < 1 || limits.totalMs > 45000 || (query.enabled && !History::valid(query)))
+                     const std::function<bool()> &cancelled, ReadLimits limits, HistoryQuery query, const Progress &progress) {
+    if (!validToken(token) || !date.isValid() || limits.requestMs < 1 || limits.requestMs > ReadLimits::MaxRequestMs
+        || limits.totalMs < 1 || limits.totalMs > ReadLimits::MaxTotalMs || (query.enabled && !History::valid(query)))
         return {};
     Transport transport(manager, token, cancelled, limits);
+    // Daily data and the two overview histories start first. Keep a distinct
+    // phase ceiling so slow daily calls cannot consume the origin/history budget.
+    transport.beginPhase(65000);
     QList<Request> plans;
     for (const auto id : Specs.keys())
         plans.append(request(id, date));
@@ -570,7 +572,7 @@ Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager 
     for (const auto id : {0, 4}) {
         const auto response = collect(historyRequest(id, date), fetch, id == 0 ? "rollupDataPoints" : "dataPoints");
         if (response.status == 401 || response.status == 403) {
-            denySummary(result);
+            denySummary(result, response.status);
             break;
         }
         const auto history = historyValues(id, date, response);
@@ -581,27 +583,40 @@ Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager 
             result.incomplete = true;
         }
     }
-    bool denied = false;
-    for (const auto &metric : result.metrics) denied = denied || metric.status == Status::Denied;
-    if (!denied) {
+    const auto denied = [&] {
+        return std::any_of(result.metrics.cbegin(), result.metrics.cend(), [](const Metric &metric) {
+            return metric.status == Status::Denied;
+        });
+    };
+    result.sourceExpected = Sources::plans(date).size();
+    if (!denied()) {
+        if (progress && (!cancelled || !cancelled())) {
+            auto dailySnapshot = result;
+            dailySnapshot.provisional = true;
+            dailySnapshot.elapsedMs = transport.elapsedMs();
+            progress(dailySnapshot);
+        }
+        transport.beginPhase(45000);
         transport.preload(Sources::plans(date).values());
         Sources::read(result, context, fetch);
-        if (result.sourceState == SourceState::Denied) denySummary(result);
+        if (result.sourceState == SourceState::Denied) denySummary(result, result.sourceHttpStatus);
+        result.incomplete = result.incomplete || result.sourceState == SourceState::Partial;
     }
-    denied = false;
-    for (const auto &metric : result.metrics) denied = denied || metric.status == Status::Denied;
-    if (query.enabled && !denied) {
+    if (query.enabled && !denied()) {
+        transport.beginPhase(40000);
         transport.preload(History::plans(date, query));
         result.range = History::read(date, query, fetch);
-        if (result.range.httpStatus == 401 || result.range.httpStatus == 403) denySummary(result);
+        if (result.range.httpStatus == 401 || result.range.httpStatus == 403)
+            denySummary(result, result.range.httpStatus);
+        result.incomplete = result.incomplete || result.range.partial || result.range.issue != Issue::None;
     }
     result.elapsedMs = transport.elapsedMs();
     result.requestCount = transport.requestCount();
     return result;
 }
-Summary fetchSession(QDate date, const QByteArray &token, const std::function<bool()> &cancelled, HistoryQuery query) {
+Summary fetchSession(QDate date, const QByteArray &token, const std::function<bool()> &cancelled, HistoryQuery query, const Progress &progress) {
     QNetworkAccessManager manager;
     manager.setProxy(QNetworkProxy::NoProxy);
-    return fetchSession(date, token, manager, cancelled, {}, query);
+    return fetchSession(date, token, manager, cancelled, {}, query, progress);
 }
 } // namespace GoogleHealth

@@ -13,7 +13,7 @@ Rectangle {
     required property color secondary
     required property color accent
     property bool showGraph: true
-    readonly property var metric: HealthModel.metric(metricId, HealthModel.sessionActive)
+    readonly property var metric: HealthModel.metricRows[metricId] || HealthModel.metric(metricId, false)
     radius: 12
     color: surface
     implicitHeight: column.implicitHeight + 20
@@ -56,15 +56,17 @@ Rectangle {
         Canvas {
             id: goalRing
             objectName: "stepsGoalRing"
-            readonly property real progress: HealthModel.sessionActive && HealthModel.stepGoal > 0 ? HealthModel.stepProgress() : -1
+            readonly property real progress: card.visible && card.showGraph && card.metricId === 0 ? HealthModel.stepGoalProgress : -1
             visible: card.showGraph && card.metricId === 0 && progress >= 0
             width: column.width; height: 42
             Accessible.role: Accessible.Graphic
             Accessible.name: qsTr("Daily step goal progress")
+            onVisibleChanged: { if (visible) requestPaint() }
             onProgressChanged: requestPaint()
             onWidthChanged: requestPaint()
             Connections { target: card; function onAccentChanged() { goalRing.requestPaint() } }
             onPaint: {
+                if (!visible || width <= 0 || height <= 0) return
                 const c = getContext("2d"); c.clearRect(0, 0, width, height)
                 if (progress < 0) return
                 const r = Math.max(1, Math.min(width, height) / 2 - 4)
@@ -88,7 +90,7 @@ Rectangle {
             visible: card.showGraph && card.metricId === 3 && periods.length > 0
             width: column.width
             compact: true
-            timeline: HealthModel.sessionActive && card.metricId === 3 ? HealthModel.sleepTimeline(-1) : ({})
+            timeline: card.visible && card.showGraph && card.metricId === 3 ? HealthModel.primarySleepTimeline : ({})
             ink: card.ink; secondary: card.secondary; accent: card.accent; surface: card.surface
         }
         Row {
@@ -99,7 +101,7 @@ Rectangle {
             spacing: 2
             Repeater {
                 id: segments
-                model: HealthModel.sleepSegments()
+                model: sleepStrip.visible ? HealthModel.stageSegments : []
                 delegate: Rectangle {
                     required property var modelData
                     width: Math.max(0, (sleepStrip.width - Math.max(0, segments.count - 1) * sleepStrip.spacing) * modelData.duration / modelData.total)

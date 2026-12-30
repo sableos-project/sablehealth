@@ -56,6 +56,7 @@ Column {
             height: Math.max(1, graph.activeLanes.length * 23)
             Accessible.role: Accessible.Graphic
             Accessible.name: qsTr("Sleep stages, ordered by elapsed time; blank spaces are unreported")
+            onVisibleChanged: { if (visible) requestPaint() }
             onWidthChanged: requestPaint()
             onHeightChanged: requestPaint()
             Connections {
@@ -65,6 +66,7 @@ Column {
                 function onActiveLanesChanged() { lanes.requestPaint() }
             }
             onPaint: {
+                if (!visible || width <= 0 || height <= 0) return
                 const c = getContext("2d"); c.clearRect(0, 0, width, height)
                 let previous = null
                 for (const p of graph.periods) {
@@ -92,6 +94,7 @@ Column {
         Accessible.role: Accessible.Graphic
         Accessible.name: graph.compact ? qsTr("Actual reported sleep intervals in time order")
             : qsTr("Duration distribution of reported timeline, including gaps")
+        onVisibleChanged: { if (visible) requestPaint() }
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()
         Connections {
@@ -102,6 +105,7 @@ Column {
             function onSecondaryChanged() { overview.requestPaint() }
         }
         onPaint: {
+            if (!visible || width <= 0 || height <= 0) return
             const c = getContext("2d"); c.clearRect(0, 0, width, height)
             if (graph.compact) {
                 for (const p of graph.periods) {

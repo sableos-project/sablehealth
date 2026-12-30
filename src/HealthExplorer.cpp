@@ -52,12 +52,28 @@ int HealthModel::rangeMetricIndex() const {
 
 void HealthModel::changeRange(GoogleHealth::HistoryQuery query) {
     if (!GoogleHealth::History::valid(query) || query == m_query) return;
-    m_query = query; ++m_generation; m_cancel->store(true); m_summary.range = {};
-    emit sessionChanged();
-    refresh();
+    m_query = query;
+    if (needsRange()) {
+        ++m_generation;
+        m_cancel->store(true);
+        m_summary.range = {};
+        m_readQueued = false;
+        notifyData();
+        emit sessionChanged();
+        requestRead();
+    } else {
+        notifyData();
+        emit sessionChanged();
+    }
 }
 
 void HealthModel::openHistory() { auto query = m_query; query.enabled = true; changeRange(query); }
+void HealthModel::closeHistory() {
+    if (!m_query.enabled) return;
+    m_query.enabled = false;
+    notifyData();
+    emit sessionChanged();
+}
 void HealthModel::setRangeMetric(int id) { auto query = m_query; query.metric = id; query.enabled = true; changeRange(query); }
 void HealthModel::setRangeDays(int days) { auto query = m_query; query.days = days; query.enabled = true; changeRange(query); }
 QString HealthModel::rangeTitle() const { return QString::fromUtf8(sh_widget_name(m_query.metric)); }

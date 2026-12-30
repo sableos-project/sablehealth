@@ -8,6 +8,7 @@
 #include <QtTest>
 #include "AccountHarness.h"
 #include <QSemaphore>
+#include <QThread>
 #include <QDir>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -360,7 +361,7 @@ private slots:
         Manager manager;
         QUrl auth;
         TestAccount account(&manager, [&](const QUrl &url) { auth = url; return true; });
-        const QDate day(2026, 12, 25);
+        const QDate day = QDate::currentDate();
         GoogleHealth::Summary summary{day, {{0, {GoogleHealth::Status::Available, 7420}}}};
         summary.history.insert(0, {1, 2, 3, 4, 5, 6, 7});
         summary.descriptions.insert(3, "LIGHT 282m");
@@ -369,11 +370,12 @@ private slots:
         std::atomic_bool denied{false};
         std::atomic_bool block{false};
         QSemaphore gate;
-        HealthModel model(&account, [&](QDate, const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
+        HealthModel model(&account, [&](QDate date, const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
             reads.fetch_add(1);
             if (block.load())
                 gate.tryAcquire(1, 5000);
             auto result = summary;
+            result.date = date;
             if (denied.load())
                 result.metrics[0] = {GoogleHealth::Status::Denied, -1};
             return result;
@@ -416,6 +418,67 @@ private slots:
         QTRY_VERIFY(!model.busy() && model.sessionActive());
         QVERIFY(reads.load() >= 5);
         model.clearSession();
+        QVERIFY(!model.sessionActive());
+    }
+
+    void sharedDateSnapshotsAndProgressDoNotInvalidateData() {
+        Manager manager; QUrl auth;
+        TestAccount account(&manager, [&](const QUrl &url) { auth = url; return true; });
+        std::atomic_int reads{0};
+        std::atomic_bool slow{false};
+        HealthModel model(&account, [&](QDate date, const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
+            const int count = ++reads;
+            if (slow.load()) QThread::msleep(2200);
+            else QThread::msleep(60);
+            const int value = date == QDate::currentDate() ? 1000 + count : 2000 + count;
+            GoogleHealth::Summary snapshot{date, {{0, {GoogleHealth::Status::Available, value}}}};
+            snapshot.history[0] = {value, 2, 3, 4, 5, 6, 7};
+            return snapshot;
+        });
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write(R"({"installed":{"client_id":"synthetic.apps.googleusercontent.com"}})"); client.flush();
+        model.connectGoogle(QUrl::fromLocalFile(client.fileName()));
+        QTRY_VERIFY(auth.isValid()); callback(auth, "code=synthetic");
+        QTRY_VERIFY(model.connected() && !model.busy() && model.sessionActive());
+        QCOMPARE(reads.load(), 1);
+        const auto today = model.metricRows().first().toMap().value("value").toString();
+        const auto todayHistory = model.stepsHistory();
+        model.setRecordDayOffset(1);
+        QTRY_VERIFY(!model.busy() && model.sessionActive());
+        QCOMPARE(reads.load(), 2);
+        const auto yesterday = model.metricRows().first().toMap().value("value").toString();
+        QVERIFY(yesterday != today);
+        model.setRecordDayOffset(0);
+        QVERIFY(model.sessionActive() && !model.busy());
+        QCOMPARE(model.metricRows().first().toMap().value("value").toString(), today);
+        QCOMPARE(model.stepsHistory(), todayHistory);
+        QCOMPARE(reads.load(), 2);
+        model.setRecordDayOffset(1);
+        QCOMPARE(model.metricRows().first().toMap().value("value").toString(), yesterday);
+        QCOMPARE(reads.load(), 2);
+
+        slow.store(true);
+        QSignalSpy changes(&model, &HealthModel::dataChanged);
+        QSignalSpy status(&model, &HealthModel::statusChanged);
+        model.refresh();
+        QTRY_VERIFY(model.busy() && reads.load() == 3);
+        QTRY_VERIFY(status.count() >= 2); // start and progress tick
+        QCOMPARE(changes.count(), 0);
+        QCOMPARE(model.metricRows().first().toMap().value("value").toString(), yesterday);
+        QTRY_VERIFY(!model.busy());
+        QCOMPARE(changes.count(), 1);
+        QVERIFY(model.metricRows().first().toMap().value("value").toString() != yesterday);
+
+        model.refresh();
+        QTRY_COMPARE(reads.load(), 4);
+        model.setRecordDayOffset(0); // cancel and show already-loaded day immediately
+        QCOMPARE(model.metricRows().first().toMap().value("value").toString(), today);
+        QTRY_VERIFY(!model.busy());
+        QCOMPARE(reads.load(), 4); // no redundant read of the cached day
+        QCOMPARE(model.metricRows().first().toMap().value("value").toString(), today);
+        model.clearSession();
+        QVERIFY(!model.sessionActive() && model.stepsHistory().isEmpty());
+        model.setRecordDayOffset(1);
         QVERIFY(!model.sessionActive());
     }
 

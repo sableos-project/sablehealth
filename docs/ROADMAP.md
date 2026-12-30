@@ -24,3 +24,6 @@ SH-N2 candidate scope: bounded 7/30/90-day history, saved non-health dashboard/t
 PR #3 is merged at c81731f39f6a46a763ec5f2c2b8de8c37a857b5d. SH-N3 is the owner-approved UI/UX milestone; offline storage and recovery are deferred pending a separate design and security review. No new health persistence is included. ZIP-first: owner builds and physically validates before a PR/CI.
 
 Owner direction: Google integration has passed the requested live checks. Remove product Demo and park reboot resolution. SH-N2.1 adds remembered consent and focused live displays; its new storage/refresh paths require independent qualification. No repeat manual Demo acceptance is requested.
+
+
+SH-N3 R4 remains in ZIP-first development. R3's owner build/synthetic tests passed but native live sync and Vitals reboot acceptance are HOLD. R4 addresses shared data presentation, date selection, bounded phase scheduling and a privacy-safe incident census; no OS or companion-project changes. No release or PR until user validation.

@@ -83,6 +83,10 @@ struct Summary {
     HistoryRange range;
     QMap<QString, qint64> stageTotals;
     SleepTimeline primaryTimeline;
+    bool provisional = false; // Daily snapshot published while secondary reads continue.
+    int sourceExpected = 0;
+    Issue sourceIssue = Issue::None;
+    int sourceHttpStatus = 0;
 };
 struct Request {
     QUrl url;
@@ -93,7 +97,13 @@ struct Response {
     QByteArray body;
     Issue issue = Issue::None;
 };
-struct ReadLimits { int requestMs = 8000; int totalMs = 45000; };
+struct ReadLimits {
+    static constexpr int MaxRequestMs = 12000;
+    static constexpr int MaxTotalMs = 150000;
+    int requestMs = MaxRequestMs;
+    int totalMs = MaxTotalMs;
+};
+using Progress = std::function<void(const Summary &)>;
 using Fetch = std::function<Response(const Request &)>;
 Request request(int id, QDate date);
 Metric parse(int id, QDate date, const Response &response);
@@ -102,8 +112,8 @@ Summary fetchSession(QDate date, const QByteArray &token);
 Summary fetchSession(QDate date, const QByteArray &token, const std::function<bool()> &cancelled);
 Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager, const std::function<bool()> &cancelled = {});
 Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager,
-                     const std::function<bool()> &cancelled, ReadLimits limits, HistoryQuery query = {});
-Summary fetchSession(QDate date, const QByteArray &token, const std::function<bool()> &cancelled, HistoryQuery query);
+                     const std::function<bool()> &cancelled, ReadLimits limits, HistoryQuery query = {}, const Progress &progress = {});
+Summary fetchSession(QDate date, const QByteArray &token, const std::function<bool()> &cancelled, HistoryQuery query, const Progress &progress = {});
 QString issueText(const Metric &metric);
 bool hasReadings(const Metric &metric);
 bool validToken(const QByteArray &token);

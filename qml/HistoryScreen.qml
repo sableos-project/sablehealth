@@ -120,7 +120,7 @@ Column {
     RangeChart {
         visible: screen.graphMode
         width: screen.width
-        rows: HealthModel.rangeRows
+        rows: screen.visible && screen.graphMode ? HealthModel.rangeRows : []
         plotType: HealthModel.rangePlot
         unit: HealthModel.rangeUnit
         ink: screen.ink; secondary: screen.secondary; surface: screen.surface; accent: screen.accent
