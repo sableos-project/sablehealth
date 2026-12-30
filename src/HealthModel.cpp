@@ -29,6 +29,7 @@ void retainPrevious(const GoogleHealth::Summary &previous, GoogleHealth::Summary
         retained.issue = it->issue;
         retained.httpStatus = it->httpStatus;
         retained.check = it->check;
+        retained.temperatureDateFiltered = false;
         it.value() = retained;
         if (it.key() == 2) {
             next.stageTotals = previous.stageTotals;
@@ -137,8 +138,11 @@ void HealthModel::clearRecords() {
 }
 
 QString HealthModel::syncCaption(const GoogleHealth::Summary &summary) const {
-    return (summary.incomplete ? QStringLiteral("Partial sync · %1s") : QStringLiteral("Synced · %1s"))
-        .arg(summary.elapsedMs / 1000);
+    const auto filtered = summary.metrics.value(13).temperatureDateFiltered || summary.sourceTemperatureDateFiltered
+        || summary.range.temperatureDateFiltered;
+    auto text = summary.incomplete ? QStringLiteral("Partial sync") : QStringLiteral("Synced");
+    if (filtered) text += QStringLiteral(" · date-filtered");
+    return text + QStringLiteral(" · %1s").arg(summary.elapsedMs / 1000);
 }
 
 void HealthModel::publishDaily(const GoogleHealth::Summary &snapshot) {
@@ -396,6 +400,13 @@ QString HealthModel::syncIssues() const {
     };
     for (auto it = m_summary.metrics.cbegin(); it != m_summary.metrics.cend(); ++it)
         if (it->status == Status::Held || it->stale) append(QStringLiteral("Daily"), it.key(), it.value());
+    const auto excluded = QStringLiteral("Skin temperature variation · Records outside selected date excluded");
+    if (m_summary.metrics.value(13).temperatureDateFiltered)
+        lines.append(QStringLiteral("Daily · ") + excluded);
+    if (m_summary.sourceTemperatureDateFiltered)
+        lines.append(QStringLiteral("Origins · ") + excluded);
+    if (m_summary.range.query.enabled && m_summary.range.temperatureDateFiltered)
+        lines.append(QStringLiteral("History · Skin temperature variation · Records outside selected window excluded"));
     for (auto it = m_summary.sourceFailures.cbegin(); it != m_summary.sourceFailures.cend(); ++it) {
         Metric failure{Status::Held, -1, false, it->issue, it->httpStatus};
         failure.check = it->check;
@@ -526,10 +537,13 @@ QVariantMap HealthModel::metric(int id, bool live) const {
         break;
     case Status::Held: result["detail"] = readingDetail(metric); break;
     case Status::Missing:
-        result["detail"] = metric.issue == GoogleHealth::Issue::BaselineUnavailable
+        result["detail"] = (metric.issue == GoogleHealth::Issue::BaselineUnavailable
+                            || metric.issue == GoogleHealth::Issue::NoMatchingRecordDate)
                            ? GoogleHealth::issueText(metric) : QStringLiteral("No record for selected day");
         break;
     }
+    if (metric.temperatureDateFiltered && metric.status != Status::Missing)
+        result["detail"] = result["detail"].toString() + QStringLiteral(" · Other dates excluded");
     return result;
 }
 

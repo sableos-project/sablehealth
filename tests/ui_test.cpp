@@ -628,12 +628,16 @@ private slots:
         summary.metrics[9].check = Check::SessionTime;
         summary.sourceState = SourceState::Partial;
         summary.sourceFailures.insert(9, {Issue::InvalidResponse, 0, Check::SessionTime});
+        summary.metrics[13] = {Status::Missing, -1, false, Issue::NoMatchingRecordDate};
+        summary.metrics[13].temperatureDateFiltered = true;
+        summary.sourceTemperatureDateFiltered = true;
         QVERIFY(load(summary));
         QVERIFY(page("Sources"));
         auto label = item("syncIssues"); QVERIFY(label);
         QTRY_VERIFY(label->isVisible());
         QCOMPARE(label->property("text").toString(), m_model->syncIssues());
         QVERIFY(label->property("text").toString().contains("session-time"));
+        QCOMPARE(label->property("text").toString().count("Records outside selected date excluded"), 2);
         QCOMPARE(label->property("textFormat").toInt(), 0);
         if (physicalVisualRoute()) QTRY_VERIFY_WITH_TIMEOUT(m_window->isExposed(), 10000);
         m_model->clearSession();

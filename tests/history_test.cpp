@@ -126,6 +126,37 @@ private slots:
         QVERIFY(two.partial);
     }
 
+    void temperatureHistoryFiltersOnlyValidOutsideDates() {
+        const auto point = [](QDate day, double nightly) {
+            return daily(day, 13, {{"nightlyTemperatureCelsius", nightly}, {"baselineTemperatureCelsius", 34.0}});
+        };
+        const auto current = point(Day, 33.5);
+        const auto previous = point(Day.addDays(-1), 34.5);
+        const auto outside = point(Day.addDays(-7), 30.0);
+        const auto future = point(Day.addDays(1), 35.0);
+        const auto result = History::read(Day, {13, 7, true}, [&](const Request &) {
+            return rows({future, previous, outside, current});
+        });
+        QVERIFY(result.temperatureDateFiltered);
+        QVERIFY(!result.partial);
+        QCOMPARE(result.issue, Issue::None);
+        QCOMPARE(result.points.size(), 7);
+        QCOMPARE(result.points.last().metric.value, 9950);
+        QCOMPARE(result.points[5].metric.value, 10050);
+        QCOMPARE(result.points.first().metric.status, Status::Missing);
+        auto bad = current;
+        auto value = bad.value("dailySleepTemperatureDerivations").toObject();
+        value["date"] = "invalid";
+        bad["dailySleepTemperatureDerivations"] = value;
+        const auto held = History::read(Day, {13, 7, true}, [&](const Request &) { return rows({current, bad}); });
+        QCOMPARE(held.issue, Issue::InvalidRecordDate);
+        QVERIFY(held.points.isEmpty());
+        const auto empty = History::read(Day, {13, 7, true}, [&](const Request &) { return rows({outside, future}); });
+        QVERIFY(empty.temperatureDateFiltered);
+        QCOMPARE(empty.points.size(), 7);
+        for (const auto &day : empty.points) QCOMPARE(day.metric.status, Status::Missing);
+    }
+
     void dailyMetricsValidateFieldsWithoutAveraging() {
         for (const auto id : {4, 5, 11, 12, 15}) {
             const auto response = rows({daily(Day, id, {{QString::fromUtf8(sh_provider_field(id, 2)), id == 4 ? QJsonValue("50") : QJsonValue(50.0)}})});

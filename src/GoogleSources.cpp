@@ -71,6 +71,7 @@ struct Category {
     QList<Origin> origins;
     QList<SleepRecord> sleep;
     QString selectedOrigin;
+    bool temperatureDateFiltered = false;
 };
 
 Check decode(int id, QDate date, const Response &response, const QJsonObject &selected, Category &result) {
@@ -84,14 +85,24 @@ Check decode(int id, QDate date, const Response &response, const QJsonObject &se
         const auto row = entry.toObject();
         const auto value = row.value(field(id));
         if (!value.isObject()) return Check::PayloadObject;
-        const auto day = dayCheck(value.toObject(), id, date);
-        if (day != Check::None) return day;
+        const auto temperatureDay = id == 13 ? providerRecordDate(value.toObject().value("date")) : QDate{};
+        if (id == 13) {
+            if (!temperatureDay.isValid()) return Check::RecordDate;
+        } else {
+            const auto day = dayCheck(value.toObject(), id, date);
+            if (day != Check::None) return day;
+        }
         const auto name = recordName(row.value("name"), id);
         if (!name.isEmpty() && seen.contains(name)) {
             if (seen.value(name) != row) return Check::ConflictingResource;
             continue;
         }
         if (!name.isEmpty()) seen.insert(name, row);
+        // Check resource conflicts before excluding valid out-of-window rows.
+        if (id == 13 && temperatureDay != date) {
+            result.temperatureDateFiltered = true;
+            continue;
+        }
         const auto source = origin(row);
         const bool linked = !name.isEmpty() && name == selected.value("dataPointName").toString()
             && value == selected.value(field(id));
@@ -109,6 +120,7 @@ Check decode(int id, QDate date, const Response &response, const QJsonObject &se
 
 void commitCategory(Summary &summary, QMap<QString, OriginGroup> &groups, int id, const Category &category) {
     ++summary.sourceCategories;
+    if (id == 13) summary.sourceTemperatureDateFiltered = category.temperatureDateFiltered;
     for (const auto &source : category.origins) {
         auto &group = groups[source.label];
         group.label = source.label;
@@ -147,6 +159,7 @@ void remember(Context &context, int id, const QJsonObject &reconciled) {
 void read(Summary &summary, const Context &context, const Fetch &fetch) {
     summary.sourceState = SourceState::Complete;
     summary.sourceFailures.clear();
+    summary.sourceTemperatureDateFiltered = false;
     QMap<QString, OriginGroup> groups;
     const auto reads = plans(summary.date);
     summary.sourceExpected = reads.size();
@@ -164,7 +177,8 @@ void read(Summary &summary, const Context &context, const Fetch &fetch) {
         if (!responseReady || check != Check::None) {
             summary.sourceState = SourceState::Partial;
             const auto issue = response.issue != Issue::None ? response.issue
-                    : response.status != 200 ? Issue::Http : Issue::InvalidResponse;
+                    : response.status != 200 ? Issue::Http
+                    : it.key() == 13 && check == Check::RecordDate ? Issue::InvalidRecordDate : Issue::InvalidResponse;
             const int status = response.status != 200 ? response.status : 0;
             summary.sourceFailures.insert(it.key(), {issue, status, check});
             if (summary.sourceIssue == Issue::None) {

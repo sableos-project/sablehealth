@@ -192,9 +192,21 @@ Metric temperatureRecords(QDate date, const QJsonArray &rows) {
     Metric result{Status::Multiple};
     QSet<qint64> distinct;
     for (const auto &entry : rows) {
-        const auto row = entry.toObject().value("dailySleepTemperatureDerivations").toObject();
-        if (row.value("date").toObject() != civil(date).value("date").toObject())
-            return {Status::Held, -1, false, Issue::WrongRecordDate};
+        if (!entry.isObject())
+            return held(Issue::InvalidResponse, Check::RowObject);
+        const auto payload = entry.toObject().value("dailySleepTemperatureDerivations");
+        if (!payload.isObject())
+            return held(Issue::InvalidResponse, Check::PayloadObject);
+        const auto row = payload.toObject();
+        const auto day = providerRecordDate(row.value("date"));
+        if (!day.isValid())
+            return held(Issue::InvalidRecordDate, Check::RecordDate);
+        // Google may return valid dates outside the requested interval.
+        // Never shift a reading or mix dates; ignore known off-day rows.
+        if (day != date) {
+            result.temperatureDateFiltered = true;
+            continue;
+        }
         const auto value = temperature(row);
         if (value.status == Status::Held)
             return value;
@@ -204,8 +216,11 @@ Metric temperatureRecords(QDate date, const QJsonArray &rows) {
         else
             distinct.insert(value.value);
     }
-    if (distinct.isEmpty())
-        return {Status::Missing, -1, false, Issue::BaselineUnavailable};
+    if (distinct.isEmpty()) {
+        result.status = Status::Missing;
+        result.issue = result.recordCount == 0 ? Issue::NoMatchingRecordDate : Issue::BaselineUnavailable;
+        return result;
+    }
     result.readings = distinct.values();
     std::sort(result.readings.begin(), result.readings.end());
     if (result.recordCount == 1) {
@@ -328,6 +343,15 @@ Response collectPages(Request plan, const Fetch &fetch, const char *key) {
     return result.body.size() > MaxBody ? Response{0, {}, Issue::Incomplete, Check::BodyLimit} : result;
 }
 
+QDate providerRecordDate(const QJsonValue &value) {
+    if (!value.isObject()) return {};
+    const auto object = value.toObject();
+    const QDate day(object.value("year").toInt(), object.value("month").toInt(), object.value("day").toInt());
+    if (!day.isValid() || day.year() < 1 || day.year() > 9999
+        || object != civil(day).value("date").toObject()) return {};
+    return day;
+}
+
 QDateTime providerSessionTime(const QJsonObject &interval, const QString &edge) {
     return sessionTime(interval, edge);
 }
@@ -386,6 +410,7 @@ void denySummary(Summary &summary, int httpStatus) {
     summary.sourceRecordCount = summary.unknownOrigins = summary.omittedOrigins = summary.omittedSleepRecords = 0;
     summary.sourceCategories = 0;
     summary.sourceFailures.clear();
+    summary.sourceTemperatureDateFiltered = false;
     summary.sourceState = SourceState::Denied;
     summary.fetchedAt = {};
     summary.range = {};
@@ -429,6 +454,8 @@ QString issueText(const Metric &metric) {
     case Issue::Incomplete: return QStringLiteral("Google results incomplete · Sync again");
     case Issue::MultipleDailyRecords: return QStringLiteral("Multiple daily records · selection unresolved");
     case Issue::WrongRecordDate: return QStringLiteral("Google record date differs from selected day");
+    case Issue::InvalidRecordDate: return QStringLiteral("Google record date is missing or invalid");
+    case Issue::NoMatchingRecordDate: return QStringLiteral("No matching temperature record returned for selected day");
     case Issue::BaselineUnavailable: return QStringLiteral("Temperature baseline not provided by Google");
     case Issue::TemperatureFields: return QStringLiteral("Temperature fields failed validation");
     case Issue::TemperatureDifference: return QStringLiteral("Temperature difference failed validation");
@@ -510,7 +537,15 @@ static Summary readData(QDate date, const Fetch &fetch, Sources::Context *contex
         result.metrics.insert(id, metric);
         if (context && metric.status == Status::Available && id != 2 && sh_provider_kind(id) > 0) {
             const auto rows = QJsonDocument::fromJson(response.body).object().value("dataPoints").toArray();
-            if (rows.size() == 1) Sources::remember(*context, id, rows.first().toObject());
+            if (id == 13) {
+                // Single accepted row only; provenance still requires an exact
+                // name and payload match against a same-day origin record.
+                for (const auto &row : rows) {
+                    const auto payload = row.toObject().value(Specs.value(id).group).toObject();
+                    if (providerRecordDate(payload.value("date")) == date)
+                        Sources::remember(*context, id, row.toObject());
+                }
+            } else if (rows.size() == 1) Sources::remember(*context, id, rows.first().toObject());
         }
         if (id == 2 && result.metrics.value(id).status == Status::Available) {
             const auto rows = QJsonDocument::fromJson(response.body).object().value("dataPoints").toArray();

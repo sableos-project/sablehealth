@@ -51,6 +51,14 @@ Stable data properties invalidate all metric cards, step goal, sleep stages and 
 
 **Owner acceptance remains HOLD** until R4 exact build and target tests pass, the reboot evidence is reviewed, and a controlled live session verifies source coverage and shared Today/Yesterday display without repeat manual syncs or a reboot. Do not repeat a reboot-triggering live action to obtain a screenshot. No PR/CI until owner acceptance.
 
+## R4.3 temperature date-window correction
+
+The owner R4.2.1 exact ARM64 build and all ten synthetic target groups passed with 116 frames, 59 route requirements, 24 real Wayland receipts and unchanged boot ID. A live Sources refresh then completed in three seconds with 12/13 daily and 7/8 origin categories checked. Both fixed diagnostics identified skin temperature variation and the record-date validation. The screenshot does not contain the returned date values or establish whether they were valid out-of-window dates or malformed/missing dates.
+
+Google documents the daily sleep temperature date as a calendar date and the local wake-day range filter for daily sleep metrics. See [sleep metrics](https://developers.google.com/health/data-types/sleep), [skin temperature](https://developers.google.com/health/data-types/skin-temperature), and [list](https://developers.google.com/health/reference/rest/v4/users.dataTypes.dataPoints/list). R4.3 retains the exact same read-only requests and pagination/deadline limits. Only temperature accepts fully paginated responses containing extra well-formed dates: exclude out-of-window rows from daily values, origin counts and History, with fixed date-filtered warnings. Do not relabel any row, shift dates, mix baselines, average or infer a device. No matching date returned is an explicit missing result rather than a fabricated value or a claim that Google has no data. A malformed/missing date, invalid matching value, incomplete page or resource conflict continues to hold. All other metric date checks remain unchanged. Exact source-name and content matching is still necessary for origin attribution.
+
+New provider, history, model and UI regressions cover matching and other-date rows, paginated replies, absent matches, malformed dates, conflict rejection, selected-day origin counts, session clearing and unchanged complete synthetic route gates. New native build/device test and live acceptance are pending; the earlier device reboot remains unattributed. No PR/CI yet.
+
 ## Owner gates
 
 See ZIP instructions: apply exact patch in a fresh detached worktree, build with the existing pinned image, run native target QA and collect a synthetic-only archive, launch live preview. Hosted CI/quality/security gates remain after owner validation. If installed device Qt Test runtime is unavailable, report HOLD, do not install packages or claim the test passed. The existing preview remains test-only and temporary.

@@ -124,5 +124,6 @@ QString HealthModel::rangeStatus() const {
     int plotted = 0;
     for (const auto &row : rows) if (!row.toMap().value("plot").isNull()) ++plotted;
     return QStringLiteral("%1 days · %2 numeric readings · %3 gaps%4").arg(m_query.days).arg(plotted)
-        .arg(rows.size() - plotted).arg(range.partial ? QStringLiteral(" · Some records could not be read") : QString{});
+        .arg(rows.size() - plotted).arg(range.partial ? QStringLiteral(" · Some records could not be read") : QString{})
+        + (range.temperatureDateFiltered ? QStringLiteral(" · Other-date temperature records excluded") : QString{});
 }

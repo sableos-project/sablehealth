@@ -4,7 +4,7 @@
 Read [SH-N3](SH_N3.md) first; it supersedes conflicting older descriptions below.
 The Android reference drives the Sable palette, five tabs, two hero/one wide/one full-width compact dashboard slots, Graph/Text, and no dashboard history. Sources is the only connection-control surface. Data pages use one viewing date and pull-to-refresh (keyboard R); there are no separate day-specific sync actions. History retains its window end date selector. Sources shows connection state and Google-reported record origins.
 Sleep displays validated chronological intervals if supplied; graphs use actual elapsed time and provider-local captions, retain gaps, distinguish alternate records, and never infer stages from summaries. Graph/Text with timeline/donut/stacked views and journal are available in Sleep. Steps Graph uses actual daily progress only after the owner sets a goal; equivalent Android choices, default No goal.
-No new scopes, device pairing, clinical scores, offline health cache or Demo mode. Test-only executable is separate from the product. Android or OS source remains read-only. Native build/test and physical acceptance are independent.
+Temperature display and its Google-reported origins use only exact selected provider dates; History uses only dates inside its selected window. Valid other-date responses surface an explicit date-filtered note; no matching record returned stays unavailable and invalid date data remains held. No new scopes, device pairing, clinical scores, offline health cache or Demo mode. Test-only executable is separate from the product. Android or OS source remains read-only. Native build/test and physical acceptance are independent.
 
 ## Historical N0–N2 rationale
 

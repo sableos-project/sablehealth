@@ -339,6 +339,33 @@ private slots:
         QCOMPARE(zero.metric(13).value("value").toString(), QString::fromUtf8("0.00 °F"));
     }
 
+    void temperatureDateFilteringIsVisibleAndSessionBound() {
+        using namespace GoogleHealth;
+        Metric metric{Status::Missing, -1, false, Issue::NoMatchingRecordDate};
+        metric.temperatureDateFiltered = true;
+        Summary summary{QDate(2026, 12, 25), {{13, metric}}};
+        summary.sourceState = SourceState::Complete;
+        summary.sourceCategories = summary.sourceExpected = 8;
+        summary.sourceTemperatureDateFiltered = true;
+        HealthModel::seedSession(summary);
+        HealthModel model;
+        QCOMPARE(model.metric(13).value("value").toString(), QString::fromUtf8("—"));
+        QVERIFY(model.metric(13).value("detail").toString().contains("No matching temperature record"));
+        QVERIFY(model.syncCoverage().contains("1 of 1 checked"));
+        QVERIFY(model.syncCoverage().contains("8 of 8 checked"));
+        QCOMPARE(model.syncIssues().count("Records outside selected date excluded"), 2);
+        QVERIFY(!model.syncIssues().contains("2026"));
+        model.clearSession();
+        QVERIFY(model.syncIssues().isEmpty());
+        metric = {Status::Available, 9950};
+        metric.temperatureDateFiltered = true;
+        summary.metrics[13] = metric;
+        HealthModel::seedSession(summary);
+        HealthModel matching;
+        QCOMPARE(matching.metric(13).value("value").toString(), QString::fromUtf8("-0.90 °F"));
+        QVERIFY(matching.metric(13).value("detail").toString().contains("Other dates excluded"));
+    }
+
     void multipleTemperaturePresentationIsBoundedAndExplicit() {
         GoogleHealth::Metric metric{GoogleHealth::Status::Multiple};
         metric.readings = {9950, 10025}; metric.recordCount = 3; metric.missingBaselines = 1;
@@ -532,6 +559,7 @@ private slots:
                 result.metrics[13] = {GoogleHealth::Status::Multiple};
                 result.metrics[13].readings = {9950, 10025};
                 result.metrics[13].recordCount = 2;
+                result.metrics[13].temperatureDateFiltered = true;
                 result.fetchedAt = QDateTime::currentDateTimeUtc();
                 result.metrics[0].fetchedAt = result.fetchedAt;
                 result.metrics[2].fetchedAt = result.fetchedAt;
@@ -554,7 +582,8 @@ private slots:
             } else {
                 result.metrics[0] = {};
                 result.metrics[2] = {};
-                result.metrics[13] = {};
+                result.metrics[13] = {GoogleHealth::Status::Missing, -1, false, GoogleHealth::Issue::NoMatchingRecordDate};
+                result.metrics[13].temperatureDateFiltered = true;
             }
             return result;
         });
@@ -589,6 +618,7 @@ private slots:
         QCOMPARE(model.metric(13).value("value").toString(), temperatures);
         QVERIFY(model.metric(13).value("detail").toString().contains("Previous reading"));
         QVERIFY(model.metric(13).value("detail").toString().contains("2 daily records"));
+        QVERIFY(!model.metric(13).value("detail").toString().contains("Other dates excluded"));
         QVERIFY(model.historyStale(0));
         QVERIFY(model.rangeStatus().contains("Previous sync"));
         QVERIFY(!model.rangeRows().isEmpty());
@@ -600,6 +630,9 @@ private slots:
         QTRY_VERIFY(!model.busy());
         QCOMPARE(model.metric(0).value("value").toString(), QString::fromUtf8("—"));
         QCOMPARE(model.metric(13).value("value").toString(), QString::fromUtf8("—"));
+        QVERIFY(model.metric(13).value("detail").toString().contains("No matching temperature record"));
+        QVERIFY(!model.metric(13).value("detail").toString().contains("Previous reading"));
+        QVERIFY(model.sessionStatus().contains("date-filtered"));
         QVERIFY(model.history(0).isEmpty());
         QVERIFY(model.sleepTimeline().isEmpty());
         mode.store(0);

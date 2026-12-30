@@ -18,7 +18,8 @@ namespace GoogleHealth {
 enum class Status { Missing, Available, Held, Denied, Multiple };
 enum class Issue {
     None, Timeout, TimeLimit, Cancelled, Network, Http, InvalidResponse, Incomplete,
-    MultipleDailyRecords, WrongRecordDate, BaselineUnavailable, TemperatureFields, TemperatureDifference
+    MultipleDailyRecords, WrongRecordDate, BaselineUnavailable, TemperatureFields, TemperatureDifference,
+    InvalidRecordDate, NoMatchingRecordDate
 };
 // Fixed, non-value validation checkpoints. No response text or resource IDs.
 enum class Check {
@@ -41,6 +42,7 @@ struct Metric {
     int missingBaselines = 0;
     QString origin; // Only an exact record-name/content match may attribute this value.
     Check check = Check::None;
+    bool temperatureDateFiltered = false;
 };
 enum class SourceState { NotRead, Complete, Partial, Denied };
 struct OriginGroup { QString label; QSet<int> categories; int records = 0; };
@@ -69,6 +71,7 @@ struct HistoryRange {
     int httpStatus = 0;
     bool partial = false;
     bool stale = false;
+    bool temperatureDateFiltered = false;
 };
 struct Summary {
     QDate date;
@@ -97,6 +100,7 @@ struct Summary {
     Issue sourceIssue = Issue::None;
     int sourceHttpStatus = 0;
     QMap<int, Failure> sourceFailures; // Fixed diagnostic status only.
+    bool sourceTemperatureDateFiltered = false;
 };
 struct Request {
     QUrl url;
@@ -131,5 +135,6 @@ bool hasReadings(const Metric &metric);
 bool validToken(const QByteArray &token);
 Response collectPages(Request plan, const Fetch &fetch, const char *key);
 SleepTimeline parseSleepTimeline(const QJsonObject &sleep);
+QDate providerRecordDate(const QJsonValue &value);
 QDateTime providerSessionTime(const QJsonObject &interval, const QString &edge);
 }

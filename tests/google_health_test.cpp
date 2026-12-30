@@ -599,8 +599,10 @@ private slots:
         QVERIFY(issueText(outOfRange).contains("difference failed validation"));
         row = complete; row["date"] = civil(Day.addDays(-1)).value("date");
         const auto wrongDate = parseRow(row);
-        QCOMPARE(wrongDate.issue, Issue::WrongRecordDate);
-        QVERIFY(issueText(wrongDate).contains("date differs"));
+        QCOMPARE(wrongDate.status, Status::Missing);
+        QCOMPARE(wrongDate.issue, Issue::NoMatchingRecordDate);
+        QVERIFY(wrongDate.temperatureDateFiltered);
+        QVERIFY(issueText(wrongDate).contains("No matching temperature record"));
         const QJsonObject point{{"dailySleepTemperatureDerivations", complete}};
         const auto duplicate = parse(13, Day, {200, encode({{"dataPoints", QJsonArray{point, point}}})});
         QCOMPARE(duplicate.status, Status::Multiple);
@@ -638,7 +640,11 @@ private slots:
         QCOMPARE(metric.missingBaselines, 1);
         QCOMPARE(parseRows({noBaseline, noBaseline}).issue, Issue::BaselineUnavailable);
         QCOMPARE(parseRows({}).status, Status::Missing);
-        QCOMPARE(parseRows({first, point(30.0, 31.0, Day.addDays(-1))}).issue, Issue::WrongRecordDate);
+        const auto filtered = parseRows({first, point(30.0, 31.0, Day.addDays(-1))});
+        QCOMPARE(filtered.status, Status::Available);
+        QCOMPARE(filtered.value, 9950);
+        QCOMPARE(filtered.recordCount, 1);
+        QVERIFY(filtered.temperatureDateFiltered);
         QCOMPARE(parseRows({first, point(30.0, "invalid")}).issue, Issue::TemperatureFields);
         QCOMPARE(parseRows({first, point(100.0, 30.0)}).issue, Issue::TemperatureDifference);
         QJsonArray tooMany;
@@ -665,6 +671,104 @@ private slots:
         QVERIFY(result.metrics.value(13).fetchedAt.isValid());
         QVERIFY(result.fetchedAt.isValid());
         QVERIFY(!result.incomplete);
+    }
+
+    void temperatureDateWindowFilteringAcrossSync() {
+        const auto point = [](QDate day, const QString &name, const QString &platform, double nightly) {
+            auto row = originDaily(13, name, platform);
+            row["dailySleepTemperatureDerivations"] = QJsonObject{
+                {"date", civil(day).value("date")}, {"nightlyTemperatureCelsius", nightly},
+                {"baselineTemperatureCelsius", 34.0}};
+            return row;
+        };
+        const auto matching = point(Day, "same-date", "FITBIT", 33.5);
+        const auto yesterday = point(Day.addDays(-1), "previous-date", "HEALTH_KIT", 34.5);
+        const auto tomorrow = point(Day.addDays(1), "next-date", "FITBIT", 35.0);
+        auto reconciled = matching;
+        reconciled["dataPointName"] = reconciled.take("name");
+        reconciled.remove("dataSource");
+        FakeManager manager;
+        bool filtersExact = true;
+        manager.handler = [&](const QNetworkRequest &request, const QByteArray &) {
+            const auto path = request.url().path();
+            if (!path.contains("/daily-sleep-temperature-derivations/"))
+                return Response{200, "{}"};
+            const auto filter = QUrlQuery(request.url()).queryItemValue("filter");
+            filtersExact = filtersExact && filter == QStringLiteral("daily_sleep_temperature_derivations.date >= \"2026-12-25\" AND daily_sleep_temperature_derivations.date < \"2026-12-26\"");
+            if (path.endsWith(":reconcile")) {
+                if (!QUrlQuery(request.url()).hasQueryItem("pageToken"))
+                    return Response{200, encode({{"dataPoints", QJsonArray{yesterday}}, {"nextPageToken", "date-page"}})};
+                return sleepRows({reconciled, tomorrow});
+            }
+            return sleepRows({yesterday, matching, tomorrow});
+        };
+        const auto result = fetchSession(Day, "synthetic.token", manager);
+        QVERIFY(filtersExact);
+        QCOMPARE(result.metrics.size(), 13);
+        QCOMPARE(result.sourceCategories, 8);
+        QCOMPARE(result.sourceExpected, 8);
+        QVERIFY(!result.incomplete);
+        QCOMPARE(result.sourceState, SourceState::Complete);
+        const auto metric = result.metrics.value(13);
+        QCOMPARE(metric.status, Status::Available);
+        QCOMPARE(metric.value, 9950);
+        QCOMPARE(metric.recordCount, 1);
+        QVERIFY(metric.temperatureDateFiltered);
+        QVERIFY(result.sourceTemperatureDateFiltered);
+        QCOMPARE(result.sourceRecordCount, 1);
+        QCOMPARE(result.origins.size(), 1);
+        QCOMPARE(result.origins.first().label, QStringLiteral("Fitbit"));
+        QCOMPARE(metric.origin, QStringLiteral("Fitbit"));
+        QVERIFY(result.sourceFailures.isEmpty());
+        QCOMPARE(result.requestCount, 24);
+        QVERIFY(manager.peak <= 3);
+        // Selection for yesterday must not borrow the current day's reading.
+        const auto older = parse(13, Day.addDays(-1), sleepRows({matching, yesterday, tomorrow}));
+        QCOMPARE(older.value, 10050);
+        QCOMPARE(older.recordCount, 1);
+        auto missing = parse(13, Day, sleepRows({yesterday, tomorrow}));
+        QCOMPARE(missing.status, Status::Missing);
+        QCOMPARE(missing.issue, Issue::NoMatchingRecordDate);
+        QVERIFY(!hasReadings(missing));
+        QVERIFY(missing.temperatureDateFiltered);
+        auto originResult = origins({{13, {yesterday, tomorrow}}});
+        QCOMPARE(originResult.sourceState, SourceState::Complete);
+        QCOMPARE(originResult.sourceCategories, 8);
+        QCOMPARE(originResult.sourceRecordCount, 0);
+        QVERIFY(originResult.sourceTemperatureDateFiltered);
+        QVERIFY(originResult.origins.isEmpty());
+        // Malformed dates must still hold both reads atomically. No fallback
+        // to the response order, provider identity, or a phone-local date.
+        for (const auto &badDate : QJsonArray{QJsonValue(QJsonValue::Null), "2026-12-25",
+                 QJsonObject{{"year", 2026}, {"month", 12}}, QJsonObject{{"year", 2026}, {"month", 12}, {"day", 25.5}},
+                 QJsonObject{{"year", 2026}, {"month", 2}, {"day", 30}}}) {
+            auto bad = matching;
+            auto fields = bad.value("dailySleepTemperatureDerivations").toObject();
+            fields["date"] = badDate;
+            bad["dailySleepTemperatureDerivations"] = fields;
+            const auto failed = parse(13, Day, sleepRows({matching, bad}));
+            QCOMPARE(failed.status, Status::Held);
+            QCOMPARE(failed.issue, Issue::InvalidRecordDate);
+            QCOMPARE(failed.check, Check::RecordDate);
+            QVERIFY(!hasReadings(failed));
+            const auto badOrigin = origins({{13, {yesterday, matching, bad}}});
+            QCOMPARE(badOrigin.sourceState, SourceState::Partial);
+            QCOMPARE(badOrigin.sourceCategories, 7);
+            QCOMPARE(badOrigin.sourceRecordCount, 0);
+            QCOMPARE(badOrigin.sourceFailures.value(13).issue, Issue::InvalidRecordDate);
+            QCOMPARE(badOrigin.sourceFailures.value(13).check, Check::RecordDate);
+            QVERIFY(!badOrigin.sourceTemperatureDateFiltered);
+        }
+        auto bad = matching;
+        auto fields = bad.value("dailySleepTemperatureDerivations").toObject();
+        fields.remove("date"); bad["dailySleepTemperatureDerivations"] = fields;
+        QCOMPARE(parse(13, Day, sleepRows({bad})).issue, Issue::InvalidRecordDate);
+        QCOMPARE(parse(13, Day, sleepRows({QJsonObject{}})).check, Check::PayloadObject);
+        QCOMPARE(parse(13, Day, sleepRows({42})).check, Check::RowObject);
+        auto conflict = yesterday;
+        conflict["name"] = matching.value("name");
+        QCOMPARE(origins({{13, {matching, conflict}}}).sourceFailures.value(13).check, Check::ConflictingResource);
+        QCOMPARE(parse(13, Day, {200, encode({{"dataPoints", QJsonArray{matching}}, {"nextPageToken", "incomplete"}})}).check, Check::PageToken);
     }
 
     void originPlansUseOnlyFixedReadOnlyLists() {

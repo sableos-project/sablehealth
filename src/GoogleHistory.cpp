@@ -15,6 +15,7 @@ QDate rowDate(int id, const QJsonObject &row) {
     const auto kind = sh_provider_kind(id);
     const auto value = kind == 0 ? row.value("civilStartTime").toObject()
         : row.value(QString::fromUtf8(sh_provider_field(id, 1))).toObject();
+    if (id == 13) return providerRecordDate(value.value("date"));
     if (id == 2 || id == 9)
         return providerSessionTime(value.value("interval").toObject(), id == 2 ? "end" : "start").date();
     const auto date = value.value("date").toObject();
@@ -92,13 +93,20 @@ HistoryRange read(QDate end, const HistoryQuery &query, const Fetch &fetch) {
     }
     QMap<QDate, QJsonArray> grouped;
     const auto start = end.addDays(1 - query.days);
+    bool temperatureDateFiltered = false;
     for (const auto &row : all) {
         if (!row.isObject()) return failed(end, query, Issue::InvalidResponse);
         const auto day = rowDate(query.metric, row.toObject());
-        if (!day.isValid() || day < start || day > end) return failed(end, query, Issue::WrongRecordDate);
+        if (!day.isValid()) return failed(end, query, query.metric == 13 ? Issue::InvalidRecordDate : Issue::WrongRecordDate);
+        if (day < start || day > end) {
+            if (query.metric != 13) return failed(end, query, Issue::WrongRecordDate);
+            temperatureDateFiltered = true;
+            continue;
+        }
         grouped[day].append(row);
     }
     HistoryRange result; result.end = end; result.query = query;
+    result.temperatureDateFiltered = temperatureDateFiltered;
     for (auto day = start; day <= end; day = day.addDays(1)) {
         auto metric = parse(query.metric, day, {200, QJsonDocument(QJsonObject{{key, grouped.value(day)}}).toJson(QJsonDocument::Compact)});
         result.partial = result.partial || metric.status == Status::Held;
