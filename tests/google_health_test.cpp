@@ -213,6 +213,109 @@ private slots:
         }
     }
 
+    void chronologyRejectsInvalidProviderIntervalsAndExcessStages() {
+        const QJsonObject interval{{"startTime", "2026-12-24T23:00:00Z"},
+            {"endTime", "2026-12-25T07:00:00Z"}, {"startUtcOffset", "0s"}, {"endUtcOffset", "0s"}};
+        auto stage = interval; stage["type"] = "ASLEEP";
+        const auto timeline = [&](const QJsonObject &span, const QJsonArray &periods) {
+            return parseSleepTimeline({{"interval", span}, {"stages", periods}});
+        };
+        QCOMPARE(timeline(interval, {stage}).periods.first().type, QStringLiteral("ASLEEP"));
+        stage["type"] = "RESTLESS";
+        QCOMPARE(timeline(interval, {stage}).periods.first().type, QStringLiteral("RESTLESS"));
+        for (const auto &change : QList<QPair<QString, QJsonValue>>{
+                {"endTime", "invalidZ"}, {"endUtcOffset", "99999s"}, {"startUtcOffset", ""},
+                {"startTime", "2026-12-25T07:00:00Z"}, {"endTime", "2026-12-28T07:00:00Z"}}) {
+            auto invalid = interval; invalid[change.first] = change.second;
+            QCOMPARE(timeline(invalid, {stage}).duration, qint64(0));
+        }
+        for (const auto &change : QList<QPair<QString, QJsonValue>>{
+                {"endTime", "invalidZ"}, {"startUtcOffset", "99999s"}, {"endUtcOffset", "99999s"},
+                {"type", ""}, {"type", false}}) {
+            auto invalid = stage; invalid[change.first] = change.second;
+            QVERIFY(timeline(interval, {invalid}).periods.isEmpty());
+        }
+        QJsonArray excess;
+        for (int i = 0; i < 2049; ++i) excess.append(stage);
+        QVERIFY(timeline(interval, excess).periods.isEmpty());
+        QVERIFY(timeline(interval, {42}).periods.isEmpty());
+
+        const auto date = civil(Day).value("date");
+        QCOMPARE(providerRecordDate(date), Day);
+        for (const auto &invalid : QJsonArray{
+                QJsonObject{{"year", -1}, {"month", 12}, {"day", 25}},
+                QJsonObject{{"year", 10000}, {"month", 12}, {"day", 25}},
+                QJsonObject{{"year", 2026}, {"month", 12}, {"day", 25}, {"extra", 1}}})
+            QVERIFY(!providerRecordDate(invalid).isValid());
+        auto wall = civil(Day); wall.remove("time");
+        QCOMPARE(providerSessionTime({{"civilStartTime", wall}}, "start").time(), QTime(0, 0));
+        wall["time"] = QJsonObject{{"hours", "1"}};
+        QVERIFY(!providerSessionTime({{"civilStartTime", wall}}, "start").isValid());
+    }
+
+    void pageValidationAndRollupCheckpoints() {
+        const auto plan = request(0, Day);
+        const auto one = bucket("steps", "countSum", "1");
+        int calls = 0;
+        const auto collected = collectPages(plan, [&](const Request &request) {
+            const auto body = QJsonDocument::fromJson(request.body).object();
+            ++calls;
+            if (calls == 1 && !body.contains("pageToken"))
+                return Response{200, encode({{"rollupDataPoints", QJsonArray{}}, {"nextPageToken", "second"}})};
+            if (calls == 2 && body.value("pageToken") == "second")
+                return rollup({one});
+            return Response{400, {}};
+        }, "rollupDataPoints");
+        QCOMPARE(calls, 2);
+        QCOMPARE(parse(0, Day, collected).value, qint64(1));
+        for (const auto &value : QJsonArray{false, 42, QString(2049, 'x')}) {
+            const auto failed = collectPages(plan, [&](const Request &) {
+                return Response{200, encode({{"nextPageToken", value}})};
+            }, "rollupDataPoints");
+            QCOMPARE(failed.check, Check::PageToken);
+            QCOMPARE(failed.issue, Issue::Incomplete);
+            QVERIFY(failed.body.isEmpty());
+        }
+        calls = 0;
+        const auto combined = collectPages(plan, [&](const Request &) {
+            // Each page fits the limit, whereas the accumulated payload does not.
+            ++calls;
+            return Response{200, encode({{"rollupDataPoints", QJsonArray{QString(300000, 'x')}},
+                {"nextPageToken", QString::number(calls)}})};
+        }, "rollupDataPoints");
+        QCOMPARE(calls, 2);
+        QCOMPARE(combined.check, Check::PageLimit);
+        QVERIFY(combined.body.isEmpty());
+
+        auto malformed = one;
+        auto start = civil(Day); start["time"] = false;
+        malformed["civilStartTime"] = start;
+        QCOMPARE(parse(0, Day, rollup({malformed})).check, Check::WindowBoundary);
+        start["time"] = QJsonObject{{"hours", "0"}};
+        malformed["civilStartTime"] = start;
+        QCOMPARE(parse(0, Day, rollup({malformed})).check, Check::WindowBoundary);
+        const auto level = [](const QString &type, const QJsonValue &minutes) {
+            return QJsonObject{{"activityLevel", type}, {"activeMinutesSum", minutes}};
+        };
+        const auto active = [&](const QJsonValue &levels) {
+            return parse(6, Day, rollup({bucket("activeMinutes", "activeMinutesRollupByActivityLevel", levels)}));
+        };
+        auto absent = bucket("activeMinutes", "activeMinutesRollupByActivityLevel", QJsonArray{});
+        absent["activeMinutes"] = QJsonObject{};
+        QCOMPARE(parse(6, Day, rollup({absent})).status, Status::Missing);
+        for (const auto &bad : QJsonArray{true, QJsonArray{level("MODERATE", "bad")},
+                QJsonArray{level("MODERATE", "5"), level("MODERATE", "6")},
+                QJsonArray{level("UNKNOWN", "1")}})
+            QCOMPARE(active(bad).check, Check::ActivityLevels);
+        QCOMPARE(active(QJsonArray{level("VIGOROUS", "15")}).value, qint64(15));
+        QCOMPARE(checkText(Check::WindowCount), QStringLiteral("window-count"));
+        QCOMPARE(checkText(Check::WindowBoundary), QStringLiteral("window-boundary"));
+        QCOMPARE(checkText(Check::ActivityLevels), QStringLiteral("activity-levels"));
+        QCOMPARE(checkText(Check::PageLimit), QStringLiteral("page-limit"));
+        QCOMPARE(checkText(Check::BodyLimit), QStringLiteral("body-limit"));
+        QCOMPARE(checkText(Check::NumericValue), QStringLiteral("numeric-value"));
+    }
+
     void init() { QTest::failOnWarning(QRegularExpression("QIODevice::read.*device not open")); }
 
     void realHttpReplyAbortIsQuiet_data() {

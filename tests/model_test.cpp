@@ -5,6 +5,8 @@
 #include "HealthFormat.h"
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
+#include <QScopeGuard>
 #include <QtTest>
 #include "AccountHarness.h"
 #include <QSemaphore>
@@ -54,6 +56,186 @@ private slots:
         QCOMPARE(model.appearance(), QStringLiteral("System"));
         QVERIFY(model.preferencesStatus().contains("could not be saved"));
         QVERIFY(QDir().rmdir(path));
+    }
+
+    void preferencesRejectInvalidSchemaAndUnsafePaths() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("prefs.json");
+        const Preferences::State defaults;
+        QVERIFY(Preferences::valid(defaults));
+        QVERIFY(Preferences::load(path).status.isEmpty());
+        const auto stateWithInvalid = [&](bool style, const QVariant &value) {
+            auto state = defaults;
+            (style ? state.styles : state.widgets)[0] = value;
+            return state;
+        };
+        for (const auto &value : QVariantList{QVariant{}, true, QStringLiteral("0"), 0.5, -1, 99, QVariant::fromValue(QVariantList{0})}) {
+            for (const bool style : {false, true}) {
+                const auto state = stateWithInvalid(style, value);
+                QVERIFY(!Preferences::valid(state));
+                QVERIFY(!Preferences::save(path, state));
+            }
+        }
+        auto state = defaults; state.appearance = "unknown";
+        QVERIFY(!Preferences::valid(state));
+        state = defaults; state.widgets.removeLast();
+        QVERIFY(!Preferences::valid(state));
+        state = defaults; state.styles.append(0);
+        QVERIFY(!Preferences::valid(state));
+        state = defaults; state.stepGoal = 1;
+        QVERIFY(!Preferences::valid(state));
+        QVERIFY(!Preferences::save("relative.json", defaults));
+
+        const auto write = [&](const QByteArray &bytes) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(bytes) == bytes.size();
+        };
+        QJsonObject legacy{{"schema", 1}, {"appearance", "Dark"},
+            {"widgets", QJsonArray::fromVariantList(defaults.widgets)}, {"styles", QJsonArray::fromVariantList(defaults.styles)}};
+        QVERIFY(write(QJsonDocument(legacy).toJson()));
+        const auto migrated = Preferences::load(path);
+        QVERIFY(migrated.status.isEmpty());
+        QCOMPARE(migrated.state.stepGoal, 0);
+        QCOMPARE(migrated.state.appearance, QStringLiteral("Dark"));
+        auto current = legacy; current["schema"] = 2; current["stepGoal"] = 6000;
+        QVERIFY(write(QJsonDocument(current).toJson()));
+        QCOMPARE(Preferences::load(path).state.stepGoal, 6000);
+        const auto rejects = [&](const QJsonObject &value) {
+            if (!write(QJsonDocument(value).toJson())) return false;
+            const auto result = Preferences::load(path);
+            return !result.status.isEmpty() && result.state.widgets == defaults.widgets
+                && result.state.appearance == defaults.appearance && result.state.stepGoal == 0;
+        };
+        for (const auto &value : QJsonArray{true, "6000", 6000.5, 6001, QJsonValue(QJsonValue::Null)}) {
+            auto invalid = current; invalid["stepGoal"] = value;
+            QVERIFY(rejects(invalid));
+        }
+        for (const auto &key : {"schema", "appearance", "widgets", "styles", "stepGoal"}) {
+            auto invalid = current; invalid.remove(key);
+            QVERIFY(rejects(invalid));
+        }
+        for (const auto &key : {"appearance", "widgets", "styles"}) {
+            auto invalid = current; invalid[key] = 42;
+            QVERIFY(rejects(invalid));
+        }
+        auto invalid = current; invalid["extra"] = true;
+        QVERIFY(rejects(invalid));
+        invalid = legacy; invalid["extra"] = 1;
+        QVERIFY(rejects(invalid));
+        invalid = legacy; invalid["schema"] = 3;
+        QVERIFY(rejects(invalid));
+        QVERIFY(write(QByteArray(8193, 'x')));
+        QVERIFY(!Preferences::load(path).status.isEmpty());
+
+        const auto nested = directory.filePath("nested/choices.json");
+        state = defaults; state.appearance = "Light"; state.stepGoal = 12000;
+        QVERIFY(Preferences::save(nested, state));
+        const auto saved = Preferences::load(nested);
+        QVERIFY(saved.status.isEmpty());
+        QCOMPARE(saved.state.widgets, state.widgets);
+        QCOMPARE(saved.state.styles, state.styles);
+        QCOMPARE(saved.state.appearance, state.appearance);
+        QCOMPARE(saved.state.stepGoal, state.stepGoal);
+        const auto link = directory.filePath("link.json");
+        QVERIFY(QFile::link(nested, link));
+        QVERIFY(QFileInfo(link).isSymLink());
+        QVERIFY(!Preferences::load(link).status.isEmpty());
+        QVERIFY(!Preferences::save(link, defaults));
+        QVERIFY(!Preferences::load(directory.filePath("nested")).status.isEmpty());
+        QVERIFY(!Preferences::save(directory.filePath("nested"), defaults));
+        const auto folderLink = directory.filePath("link-folder");
+        QVERIFY(QFile::link(directory.filePath("nested"), folderLink));
+        QVERIFY(!Preferences::save(QDir(folderLink).filePath("choices.json"), defaults));
+        QVERIFY(!Preferences::save(QDir(path).filePath("blocked.json"), defaults));
+        QCOMPARE(Preferences::load(nested).state.stepGoal, 12000);
+    }
+
+    void safeDiagnosticCoverageAndUnavailableViews() {
+        using namespace GoogleHealth;
+        HealthModel blank;
+        QVERIFY(blank.syncCoverage().isEmpty());
+        QCOMPARE(blank.widgetAvailability(-1), QStringLiteral("Unavailable"));
+        QVERIFY(blank.widgetAvailability(0).contains("Google provides"));
+        QVERIFY(blank.rangeStatus().contains("Connect Google Health"));
+        blank.closeHistory();
+        Summary summary{QDate::currentDate(), {{0, {Status::Available, 100}}, {1, {Status::Available, 71}},
+            {2, {Status::Held, -1, false, Issue::Timeout}}, {4, {Status::Denied}}, {5, {Status::Missing}},
+            {12, {Status::Available, 97}}, {13, {Status::Available, 9950}}, {15, {Status::Available, 45, true}}}};
+        summary.metrics[0].stale = true;
+        summary.metrics[0].issue = Issue::Network;
+        summary.metrics[0].fetchedAt = QDateTime::currentDateTimeUtc();
+        summary.incompleteHistory = {0, 1};
+        summary.range.query = {13, 7, true}; summary.range.end = summary.date;
+        summary.range.partial = true; summary.range.temperatureDateFiltered = true;
+        summary.range.points = {{summary.date.addDays(-2), {Status::Held, -1, false, Issue::Timeout}},
+            {summary.date.addDays(-1), {Status::Missing, -1, false, Issue::BaselineUnavailable}},
+            {summary.date, {Status::Available, 9950}}};
+        summary.sourceState = SourceState::Partial; summary.sourceIssue = Issue::Http; summary.sourceHttpStatus = 429;
+        HealthModel::seedSession(summary);
+        HealthModel model;
+        QCOMPARE(model.syncCoverage(), QStringLiteral("Daily categories: 5 of 8 checked"));
+        const auto issues = model.syncIssues();
+        QVERIFY(issues.contains("Daily · Steps"));
+        QVERIFY(issues.contains("Overview history · Steps"));
+        QVERIFY(issues.contains("Overview history · Resting heart rate"));
+        QVERIFY(issues.contains("Records outside selected window excluded"));
+        QVERIFY(issues.contains("History · Skin temperature variation"));
+        QVERIFY(model.sourceNote().contains("rate limit"));
+        QVERIFY(model.sessionStatus().contains("History partial"));
+        QVERIFY(model.metric(0).value("detail").toString().contains("Previous reading"));
+        QVERIFY(model.metric(1).value("detail").toString().contains("Daily average"));
+        QVERIFY(model.metric(12).value("detail").toString().contains("UTC date key"));
+        QVERIFY(model.metric(15).value("detail").toString().contains("Provider estimate"));
+        QVERIFY(model.metric(3).value("detail").toString().contains("timed out"));
+        QCOMPARE(model.metric(19).value("value").toString(), QStringLiteral("—"));
+        QCOMPARE(model.rangeRows().size(), 3);
+        QVERIFY(model.rangeRows()[0].toMap().value("detail").toString().contains("timed out"));
+        QVERIFY(model.rangeRows()[1].toMap().value("detail").toString().contains("baseline not provided"));
+        QVERIFY(model.rangeStatus().contains("Some records could not be read"));
+        QVERIFY(model.rangeStatus().contains("Other-date temperature records excluded"));
+        model.closeHistory();
+        QVERIFY(model.rangeRows().isEmpty());
+        model.closeHistory();
+        summary.metrics[2] = {Status::Available, 420};
+        summary.metrics[0] = {Status::Missing};
+        summary.provisional = true; summary.sourceState = SourceState::NotRead;
+        HealthModel::seedSession(summary);
+        HealthModel provisional;
+        QVERIFY(provisional.sourceNote().contains("Daily data ready"));
+        QVERIFY(provisional.metric(3).value("detail").toString().contains("Details not provided"));
+        provisional.setStepGoal(6000);
+        QCOMPARE(provisional.stepProgress(), -1.0);
+    }
+
+    void reportedUnclassifiedSleepPeriodsDoNotInventStages() {
+        using namespace GoogleHealth;
+        Summary summary{QDate::currentDate(), {{2, {Status::Available, 180}}}};
+        summary.stageTotals = {{"AWAKE", 0}, {"LIGHT", 0}};
+        summary.primaryTimeline = {10800000, "23:00", "02:00",
+            {{"ASLEEP", 0, 3600000, "23:00", "00:00"},
+             {"RESTLESS", 3600000, 3600000, "00:00", "01:00"},
+             {"UNKNOWN", 7200000, 3600000, "01:00", "02:00"}}};
+        summary.sleepRecords = {{"Synthetic", "23:00 – 02:00", 180, true, summary.primaryTimeline}};
+        HealthModel::seedSession(summary);
+        HealthModel model;
+        QVERIFY(model.sleepSegments().isEmpty());
+        QVERIFY(model.sleepTimeline(-2).isEmpty());
+        auto timeline = model.sleepTimeline();
+        QVERIFY(!timeline.value("gap").toBool());
+        const auto periods = timeline.value("periods").toList();
+        QCOMPARE(periods.size(), 3);
+        QCOMPARE(periods[0].toMap().value("label").toString(), QStringLiteral("Asleep (unspecified)"));
+        QCOMPARE(periods[1].toMap().value("label").toString(), QStringLiteral("Restless"));
+        QCOMPARE(periods[2].toMap().value("label").toString(), QStringLiteral("Unclassified"));
+        QCOMPARE(timeline.value("totals").toList().size(), 3);
+        QVERIFY(!model.sleepTimeline(0).value("stale").toBool());
+        summary.stageTotals["DEEP"] = 60;
+        summary.primaryTimeline.duration = 0;
+        HealthModel::seedSession(summary); HealthModel noInterval;
+        QVERIFY(noInterval.sleepTimeline().isEmpty());
+        QCOMPARE(noInterval.sleepSegments().size(), 1);
+        QCOMPARE(noInterval.sleepSegments().first().toMap().value("stage").toInt(), 2);
     }
 
     void historyGapsUnitsAndSelectionNeverMixWindows() {
@@ -522,6 +704,106 @@ private slots:
         QVERIFY(!model.sessionActive());
     }
 
+    void syncRejectsWrongDatesAndRetriesIncompleteSnapshot() {
+        using namespace GoogleHealth;
+        Manager manager; QUrl auth;
+        TestAccount account(&manager, [&](const QUrl &url) { auth = url; return true; });
+        std::atomic_int reads{0};
+        std::atomic_int mode{0};
+        HealthModel model(&account, [&](QDate date, const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
+            ++reads;
+            const auto current = mode.load();
+            Summary result{date, {{0, {Status::Available, 700 + current}}}};
+            result.sourceExpected = result.sourceCategories = 8;
+            if (current == 1) result.date = date.addDays(-1);
+            if (current == 2) {
+                result.provisional = true;
+                result.date = date.addDays(1);
+            }
+            if (current == 3) result.metrics[4] = {Status::Held, -1, false, Issue::Timeout};
+            result.elapsedMs = 2000;
+            return result;
+        });
+        const bool hadDiagnostics = qEnvironmentVariableIsSet("SABLEHEALTH_SYNC_DIAGNOSTICS");
+        const auto oldDiagnostics = qgetenv("SABLEHEALTH_SYNC_DIAGNOSTICS");
+        const auto restoreDiagnostics = qScopeGuard([&] {
+            if (hadDiagnostics) qputenv("SABLEHEALTH_SYNC_DIAGNOSTICS", oldDiagnostics);
+            else qunsetenv("SABLEHEALTH_SYNC_DIAGNOSTICS");
+        });
+        qputenv("SABLEHEALTH_SYNC_DIAGNOSTICS", "1");
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write(R"({"installed":{"client_id":"synthetic.apps.googleusercontent.com"}})"); client.flush();
+        model.connectGoogle(QUrl::fromLocalFile(client.fileName()));
+        QTRY_VERIFY(auth.isValid()); callback(auth, "code=synthetic");
+        QTRY_VERIFY(model.connected() && !model.busy() && model.sessionActive());
+        QCOMPARE(model.metric(0).value("value").toString(), QStringLiteral("700"));
+        for (int invalid : {1, 2}) {
+            mode.store(invalid);
+            model.refresh(); QTRY_VERIFY(!model.busy());
+            QVERIFY(model.sessionStatus().contains("did not return the selected date"));
+            QCOMPARE(model.metric(0).value("value").toString(), QStringLiteral("700"));
+        }
+        mode.store(3);
+        model.refresh(); QTRY_VERIFY(!model.busy());
+        QVERIFY(model.sessionStatus().contains("Partial sync"));
+        QCOMPARE(model.syncCoverage(), QStringLiteral("Daily categories: 1 of 2 checked · Origins: 8 of 8 checked"));
+        model.setRecordDayOffset(1); QTRY_VERIFY(!model.busy());
+        QCOMPARE(reads.load(), 5);
+        mode.store(4);
+        model.setRecordDayOffset(0); QTRY_VERIFY(!model.busy());
+        QCOMPARE(reads.load(), 6); // A partial Today cache must be retried.
+        QCOMPARE(model.metric(0).value("value").toString(), QStringLiteral("704"));
+        QVERIFY(model.sessionStatus().contains("Synced"));
+        model.clearSession();
+        QVERIFY(model.syncCoverage().isEmpty());
+    }
+
+    void provisionalResultNeverBecomesCompletedCache() {
+        using namespace GoogleHealth;
+        Manager manager; QUrl auth;
+        TestAccount account(&manager, [&](const QUrl &url) { auth = url; return true; });
+        std::atomic_int reads{0};
+        std::atomic_bool provisional{false};
+        HealthModel model(&account, [&](QDate date, const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
+            const int attempt = ++reads;
+            Summary result{date, {{0, {Status::Available, 100 + attempt}}}};
+            if (attempt >= 2) {
+                result.range.query = {0, 7, true}; result.range.end = date;
+                result.range.points = {{date, {Status::Available, 100 + attempt}}};
+            }
+            if (provisional.load()) {
+                result.provisional = true;
+                result.range = {};
+            }
+            return result;
+        });
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write(R"({"installed":{"client_id":"synthetic.apps.googleusercontent.com"}})"); client.flush();
+        model.connectGoogle(QUrl::fromLocalFile(client.fileName()));
+        QTRY_VERIFY(auth.isValid()); callback(auth, "code=synthetic");
+        QTRY_VERIFY(model.connected() && !model.busy() && model.sessionActive());
+        model.openHistory(); QTRY_VERIFY(!model.busy());
+        QCOMPARE(model.rangeRows().size(), 1);
+        QCOMPARE(reads.load(), 2);
+        provisional.store(true);
+        model.refresh(); QTRY_VERIFY(!model.busy());
+        QVERIFY(model.sessionStatus().contains("did not return the selected date"));
+        // Provisional daily readings are visible, but previous history remains stale.
+        QCOMPARE(model.metric(0).value("value").toString(), QStringLiteral("103"));
+        QCOMPARE(model.rangeRows().size(), 1);
+        QCOMPARE(model.rangeRows().first().toMap().value("value").toString(), QStringLiteral("102"));
+        QVERIFY(model.sourceNote().contains("Daily data ready"));
+        provisional.store(false);
+        model.setRecordDayOffset(1); QTRY_VERIFY(!model.busy());
+        QCOMPARE(reads.load(), 4);
+        model.setRecordDayOffset(0);
+        QVERIFY(!model.busy());
+        QCOMPARE(reads.load(), 4);
+        // The older complete snapshot, not the unfinished result, is restored.
+        QCOMPARE(model.metric(0).value("value").toString(), QStringLiteral("102"));
+        model.clearSession();
+    }
+
     void todayAndYesterday() {
         HealthModel model;
         QCOMPARE(model.recordDayOffset(), 0);
@@ -738,6 +1020,32 @@ private slots:
         QCOMPARE(reads.load(), 2); QCOMPARE(browsers, 1); QCOMPARE(manager.calls, 2);
         QCOMPARE(model.metric(0).value("value").toString(), QStringLiteral("10"));
         QVERIFY(account.remembered());
+    }
+
+    void repeatedAccessDenialClearsSnapshotsWithoutAnotherRetry() {
+        using namespace GoogleHealth;
+        Manager manager; QUrl auth; int browsers = 0; std::atomic_int reads{0};
+        TestAccount account(&manager, [&](const QUrl &url) { auth = url; ++browsers; return true; });
+        HealthModel model(&account, [&](QDate date, const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
+            const int attempt = ++reads;
+            Summary result{date, {{0, {Status::Available, 100}}}};
+            if (attempt > 1) result.metrics[0] = {Status::Denied, -1, false, Issue::Http, 401};
+            return result;
+        });
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write(R"({"installed":{"client_id":"synthetic.apps.googleusercontent.com"}})"); client.flush();
+        model.connectGoogle(QUrl::fromLocalFile(client.fileName()));
+        QTRY_VERIFY(auth.isValid()); callback(auth, "code=synthetic");
+        QTRY_VERIFY(model.sessionActive() && !model.busy());
+        model.refresh();
+        QTRY_VERIFY(!model.connected() && !model.busy());
+        QCOMPARE(reads.load(), 3);
+        QCOMPARE(browsers, 1);
+        QCOMPARE(manager.calls, 2);
+        QVERIFY(!model.sessionActive());
+        QVERIFY(model.sessionStatus().contains("Access changed"));
+        QCOMPARE(model.metric(0).value("value").toString(), QStringLiteral("—"));
+        QVERIFY(model.syncCoverage().isEmpty());
     }
 
     void selectedWidgetsAndLiveOnlyData() {
