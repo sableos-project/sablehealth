@@ -405,12 +405,18 @@ QString HealthModel::sourceSleepNote() const {
 }
 
 void HealthModel::clearSession() {
-    ++m_generation;
+    const bool hadState = sessionActive() || !m_summary.metrics.isEmpty() || connected()
+                          || m_account->pending() || m_account->remembered();
+    const auto generation = ++m_generation;
     m_cancel->store(true);
     m_readQueued = false;
     clearRecords();
+    // Always allow keyring cleanup to be retried, even with no visible records.
+    // A synchronous account stateChanged already invalidates the model and
+    // publishes sessionChanged; only publish the local transition otherwise.
     m_account->disconnectAccount();
-    emit sessionChanged();
+    if (hadState && m_generation == generation)
+        emit sessionChanged();
 }
 
 QVariantList HealthModel::dashboardSlots() const { return m_widgets; }

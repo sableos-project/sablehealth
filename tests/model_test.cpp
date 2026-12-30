@@ -198,9 +198,13 @@ private slots:
         QVERIFY(model.metric(6).value("detail").toString().contains("No record"));
         QCOMPARE(model.metric(0, false).value("value").toString(), QString::fromUtf8("—"));
         QSignalSpy changed(&model, &HealthModel::sessionChanged);
-        model.clearSession();
+        QSignalSpy recordsChanged(&model, &HealthModel::dataChanged);
         model.clearSession();
         QCOMPARE(changed.count(), 1);
+        QCOMPARE(recordsChanged.count(), 1);
+        model.clearSession();
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(recordsChanged.count(), 1);
         QVERIFY(!model.sessionActive());
         QVERIFY(model.sessionStatus().contains("Not connected"));
         QCOMPARE(model.metric(0).value("value").toString(), QString::fromUtf8("—"));
@@ -417,8 +421,17 @@ private slots:
         gate.release();
         QTRY_VERIFY(!model.busy() && model.sessionActive());
         QVERIFY(reads.load() >= 5);
+        QSignalSpy changed(&model, &HealthModel::sessionChanged);
+        QSignalSpy recordsChanged(&model, &HealthModel::dataChanged);
         model.clearSession();
-        QVERIFY(!model.sessionActive());
+        QVERIFY(!model.connected() && !model.sessionActive());
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(recordsChanged.count(), 1);
+        // A second immediate Disconnect must not repeat the local transition.
+        // The later keyring-cleanup result can still publish status separately.
+        model.clearSession();
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(recordsChanged.count(), 1);
     }
 
     void sharedDateSnapshotsAndProgressDoNotInvalidateData() {
