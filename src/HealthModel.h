@@ -27,11 +27,14 @@ class HealthModel : public QObject {
     Q_PROPERTY(int rangeMetric READ rangeMetric WRITE setRangeMetric NOTIFY sessionChanged)
     Q_PROPERTY(int rangeMetricIndex READ rangeMetricIndex NOTIFY sessionChanged)
     Q_PROPERTY(int rangeDays READ rangeDays WRITE setRangeDays NOTIFY sessionChanged)
+    Q_PROPERTY(int rangeDayOffset READ rangeDayOffset WRITE setRangeDayOffset NOTIFY sessionChanged)
+    Q_PROPERTY(QString rangeEndDate READ rangeEndDate NOTIFY sessionChanged)
     Q_PROPERTY(QString rangeTitle READ rangeTitle NOTIFY sessionChanged)
     Q_PROPERTY(QString rangeUnit READ rangeUnit NOTIFY sessionChanged)
     Q_PROPERTY(int rangePlot READ rangePlot NOTIFY sessionChanged)
     Q_PROPERTY(QString rangeStatus READ rangeStatus NOTIFY sessionChanged)
     Q_PROPERTY(QVariantList rangeRows READ rangeRows NOTIFY dataChanged)
+    Q_PROPERTY(QVariantMap rangeAnalytics READ rangeAnalytics NOTIFY dataChanged)
     Q_PROPERTY(bool sessionActive READ sessionActive NOTIFY dataChanged)
     Q_PROPERTY(QString sessionStatus READ sessionStatus NOTIFY statusChanged)
     Q_PROPERTY(QVariantList metricRows READ metricRows NOTIFY dataChanged)
@@ -47,6 +50,8 @@ class HealthModel : public QObject {
     Q_PROPERTY(bool busy READ busy NOTIFY sessionChanged)
     Q_PROPERTY(bool connected READ connected NOTIFY sessionChanged)
     Q_PROPERTY(bool remembered READ remembered NOTIFY sessionChanged)
+    Q_PROPERTY(bool stagedLive READ stagedLive CONSTANT)
+    Q_PROPERTY(bool readEnabled READ readEnabled NOTIFY sessionChanged)
     Q_PROPERTY(QVariantList dashboardSlots READ dashboardSlots NOTIFY dashboardSlotsChanged)
     Q_PROPERTY(QStringList catalog READ catalog CONSTANT)
     Q_PROPERTY(bool clientAvailable READ clientAvailable CONSTANT)
@@ -83,11 +88,15 @@ public:
     int rangeDays() const { return m_query.days; }
     void setRangeMetric(int id);
     void setRangeDays(int days);
+    int rangeDayOffset() const { return m_rangeDayOffset; }
+    void setRangeDayOffset(int offset);
+    QString rangeEndDate() const;
     QString rangeTitle() const;
     QString rangeUnit() const;
     int rangePlot() const;
     QString rangeStatus() const;
     QVariantList rangeRows() const;
+    QVariantMap rangeAnalytics() const;
     bool sessionActive() const;
     QString sessionStatus() const;
     Q_INVOKABLE void clearSession();
@@ -107,7 +116,10 @@ public:
     bool busy() const;
     bool connected() const;
     bool remembered() const { return m_account->remembered(); }
-    Q_INVOKABLE void reconnect() { m_account->restore(); }
+    Q_INVOKABLE void reconnect();
+    Q_INVOKABLE void startStagedSync();
+    bool stagedLive() const { return m_stagedLive; }
+    bool readEnabled() const { return !m_stagedLive || m_stagedSyncAllowed; }
     QVariantList dashboardSlots() const;
     QStringList catalog() const;
     Q_INVOKABLE QVariantMap metric(int id, bool live = true) const;
@@ -137,6 +149,8 @@ signals:
 private:
     bool commitPreferences(const Preferences::State &state);
     void changeRange(GoogleHealth::HistoryQuery query);
+    void invalidateRange();
+    QDate rangeEnd() const;
     void requestRead();
     void notifyData();
     void clearRecords();
@@ -150,6 +164,8 @@ private:
     QString m_preferencesFile = Preferences::path();
     QString m_preferencesStatus;
     GoogleHealth::HistoryQuery m_query;
+    bool m_stagedLive = false;
+    bool m_stagedSyncAllowed = false;
     bool m_reading = false;
     bool m_retriedAccess = false;
     bool m_readQueued = false;
@@ -166,6 +182,7 @@ private:
     QTimer m_progressTimer;
     QElapsedTimer m_elapsed;
     int m_dayOffset = 0;
+    int m_rangeDayOffset = 0;
     QString m_status;
     QString m_syncSummary;
     std::shared_ptr<std::atomic_bool> m_cancel = std::make_shared<std::atomic_bool>(true);

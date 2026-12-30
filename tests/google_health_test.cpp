@@ -469,6 +469,33 @@ private slots:
         QCOMPARE(cancelled.calls, 0); QVERIFY(stopped.range.issue == Issue::Cancelled);
     }
 
+    void historyWindowEndIndependentOfDailyDate() {
+        FakeManager manager;
+        const auto end = Day.addDays(-12);
+        const auto start = end.addDays(-6);
+        int rangeCalls = 0;
+        manager.handler = [&](const QNetworkRequest &request, const QByteArray &body) {
+            const auto bounds = QJsonDocument::fromJson(body).object().value("range").toObject();
+            if (request.url().path().contains("/steps/") && bounds.value("start") == civil(start)) {
+                ++rangeCalls;
+                auto row = bucket("steps", "countSum", "42");
+                row["civilStartTime"] = civil(end);
+                row["civilEndTime"] = civil(end.addDays(1));
+                return rollup({row});
+            }
+            return body.isEmpty() ? sleepRows({}) : rollup({});
+        };
+        const auto result = fetchSession(Day, "synthetic.token", manager, {}, {}, {0, 7, true}, {}, end);
+        QCOMPARE(result.date, Day);
+        QCOMPARE(result.range.end, end);
+        QCOMPARE(result.range.points.size(), 7);
+        QCOMPARE(result.range.points.first().day, start);
+        QCOMPARE(result.range.points.last().day, end);
+        QCOMPARE(result.range.points.last().metric.value, 42);
+        QCOMPARE(rangeCalls, 1);
+        QVERIFY(manager.peak <= 3);
+    }
+
     void requestsAreReadOnly() {
         for (int id : {0, 1, 7}) {
             const auto plan = request(id, Day);
@@ -1175,6 +1202,37 @@ private slots:
         QCOMPARE(result.history.value(1).size(), 7);
         QCOMPARE(result.requestCount, 23);
         QVERIFY(!result.incomplete);
+    }
+
+    void overviewHistoryRetainsMissingDayPositions() {
+        FakeManager manager;
+        manager.handler = [](const QNetworkRequest &request, const QByteArray &body) {
+            const auto path = request.url().path();
+            const auto range = QJsonDocument::fromJson(body).object().value("range").toObject();
+            if (path.contains("/steps/") && range.value("start") == civil(Day.addDays(-6))) {
+                QJsonArray rows;
+                for (const int offset : {6, 3, 0}) {
+                    auto row = bucket("steps", "countSum", offset == 3 ? "0" : "1234");
+                    row["civilStartTime"] = civil(Day.addDays(-offset));
+                    row["civilEndTime"] = civil(Day.addDays(1 - offset));
+                    rows.append(row);
+                }
+                return rollup(rows);
+            }
+            if (path.contains("/daily-resting-heart-rate/") && request.url().query().contains(Day.addDays(-6).toString(Qt::ISODate))) {
+                QJsonArray rows;
+                for (const int offset : {6, 0})
+                    rows.append(QJsonObject{{"dailyRestingHeartRate", QJsonObject{
+                        {"date", civil(Day.addDays(-offset)).value("date")}, {"beatsPerMinute", "63"}}}});
+                return Response{200, encode({{"dataPoints", rows}})};
+            }
+            return body.isEmpty() ? sleepRows({}) : rollup({});
+        };
+        const auto result = fetchSession(Day, "synthetic.token", manager);
+        const auto gap = MissingHistoryReading;
+        QCOMPARE(result.history.value(0), QList<qint64>({1234, gap, gap, 0, gap, gap, 1234}));
+        QCOMPARE(result.history.value(1), QList<qint64>({63, gap, gap, gap, gap, gap, 63}));
+        QVERIFY(!result.incompleteHistory.contains(0) && !result.incompleteHistory.contains(1));
     }
 
     void timeoutBudgetCancellationAndPrivateDiagnostics() {

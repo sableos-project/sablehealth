@@ -1,4 +1,8 @@
-# Current SH-N3 acceptance (0.6.0)
+# Current SH-N4 candidate acceptance (0.8.0)
+
+Merged SH-N3 PR #4 is the baseline. See [SH-N4](SH_N4.md) for exact-source qualification, synthetic-only device QA, observed analytics checks and separate live acceptance. No host installs or OS changes. Hosted CI and native coverage/security must pass before merge.
+
+# Historical SH-N3 acceptance (0.6.0)
 
 PR #3 merged source is the exact baseline; no SH-N3 device/CI result is inherited. See [SH-N3](SH_N3.md) for ZIP-first intake, existing pinned SDK, synthetic automated tests and minimal live checks. Use the same staged Google Desktop client, system keyring and temporary preview; no OS change or reapproval is required solely for a version update. Actual Google expiry/revocation may require explicit approval. No live screenshots are collected.
 
@@ -52,3 +56,9 @@ Identity timeout acceptance: the owner photograph confirms timeout during linked
 SH-N1.1 acceptance uses the same isolated pinned Docker build and temporary Titan preview; no OS build or Android container is needed. See SH_N11.md for scope and evidence. In Sources inspect Google-reported origins; in Sleep inspect individual records separately from combined/primary cards. Confirm that unknown metadata stays unknown. Use Sync now twice and Today → Yesterday → Today; date changes must clear old origins before the new read. A failed metadata read must say Origins partial without reassigning successful totals. Disconnect must remove live values and origins; Demo must show no live source labels. Keep health values, provider/device names, screenshots and raw responses private. Report only fixed status/captions or pass/fail observations.
 
 SH-N2 owner review: use the consolidated exact-head runner and existing staged client. Verify saved appearance/widget ordering/Text-Visual styles across preview restart, Cancel versus Save and Defaults, Help draft retention, History 7/30/90 windows and end-date controls, point dates/units and visible gaps, repeated Sync now and popup-first physical Back. Confirm Demo/Disconnect preserve the previous privacy behavior. Do not upload live health screenshots or provider/device names. Only UI preferences persist; no offline health cache, permanent native install or OS integration is included.
+
+## SH-N5 consolidated qualification
+
+See [SH-N5](SH_N5.md) for the gate and initial budgets. Use the existing immutable, locally resolved ARM64 SDK, Docker native coverage/security preflight and the R2 shell-managed foreground controller (three individually activated QtTest tasks). New evidence requires Graph and Text frames from six data routes, absence of daily date controls and actual chart initial viewport geometry, independent provider range end, enlarged text and synthetic performance. Wayland remains actual exposed app frames; failed foreground activation stays HOLD. Host tools are reused without installing dependencies. Owner live preview and hosted CI are still separate; no OS installation.
+
+SH-N5-R2 adds sparse-provider and pointer/painted-plot regression receipts. Native and owner live qualification remain distinct; use the opt-in staged startup procedure, not automatic live preview after synthetic QA.

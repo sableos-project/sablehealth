@@ -274,6 +274,37 @@ private slots:
         QVERIFY(!multiple.widgetAvailability(19).isEmpty());
     }
 
+    void independentRangeSelectionPreservesDailyData() {
+        HealthModel::seedSession(liveFixture());
+        HealthModel model;
+        const auto date = model.recordDate();
+        const auto daily = model.metricRows();
+        QSignalSpy dateChanges(&model, &HealthModel::recordDayChanged);
+        QCOMPARE(model.rangeEndDate(), date);
+        QCOMPARE(model.rangeRows().size(), 7);
+        model.setRangeDayOffset(-1);
+        model.setRangeDayOffset(366);
+        QCOMPARE(model.rangeDayOffset(), 0);
+        QCOMPARE(model.rangeRows().size(), 7);
+        model.setRangeDayOffset(1);
+        QCOMPARE(model.rangeEndDate(), QDate::currentDate().addDays(-1).toString(Qt::ISODate));
+        QVERIFY(model.rangeRows().isEmpty());
+        QVERIFY(model.rangeAnalytics().isEmpty());
+        QCOMPARE(model.metricRows(), daily);
+        QCOMPARE(model.recordDate(), date);
+        QCOMPARE(dateChanges.count(), 0);
+        model.setRangeDayOffset(0);
+        model.setRangeDays(30);
+        QCOMPARE(model.rangeDays(), 30);
+        QCOMPARE(model.metricRows(), daily);
+        model.closeHistory();
+        model.setRangeDayOffset(365);
+        QCOMPARE(model.rangeDayOffset(), 365);
+        QCOMPARE(model.recordDate(), date);
+        model.clearSession();
+        QVERIFY(model.rangeRows().isEmpty());
+    }
+
     void reportedSleepTotalsAreProportionsNotInventedTimeline() {
         using GoogleHealth::Status;
         GoogleHealth::Summary summary{QDate::currentDate(), {{2, {Status::Available, 420}}}};
@@ -288,6 +319,96 @@ private slots:
         QVERIFY(general.sleepSegments().isEmpty());
         QCOMPARE(general.metric(3).value("graph").toInt(), 0);
         model.clearSession(); QVERIFY(model.sleepSegments().isEmpty());
+    }
+
+    void observedRangeAnalytics() {
+        using namespace GoogleHealth;
+        auto summary = liveFixture();
+        auto read = [](const Summary &snapshot) {
+            HealthModel::seedSession(snapshot);
+            HealthModel model;
+            return model.rangeAnalytics();
+        };
+        auto stats = read(summary);
+        QCOMPARE(stats.value("mean").toString(), QStringLiteral("208"));
+        QCOMPARE(stats.value("minimum").toString(), QStringLiteral("0"));
+        QCOMPARE(stats.value("maximum").toString(), QStringLiteral("400"));
+        QVERIFY(stats.value("coverage").toString().contains("6/7 observed"));
+        QVERIFY(stats.value("source").toString().contains("not device-specific"));
+        auto mixed = summary;
+        mixed.range.points[0].metric = {Status::Missing};
+        mixed.range.points[1].metric = {Status::Held};
+        mixed.range.points[2].metric = {Status::Denied};
+        mixed.range.points[3].metric = {Status::Multiple};
+        mixed.range.points[4].metric.estimated = true;
+        mixed.range.points[5].metric.stale = true;
+        stats = read(mixed);
+        QCOMPARE(stats.value("state").toInt(), 1);
+        QVERIFY(stats.value("coverage").toString().contains("1 missing · 2 held · 1 ambiguous · 1 current · 2 stale/estimated"));
+        QVERIFY(!stats.contains("mean"));
+        mixed.range.points[1].metric.issue = Issue::MultipleDailyRecords;
+        QVERIFY(read(mixed).value("coverage").toString().contains("1 held · 2 ambiguous"));
+        auto vitals = summary;
+        vitals.range.query.metric = 5;
+        QCOMPARE(read(vitals).value("state").toInt(), 3);
+        QVERIFY(!read(vitals).contains("mean"));
+        auto invalid = summary;
+        invalid.range.points.removeLast();
+        QVERIFY(read(invalid).isEmpty());
+        invalid = summary; invalid.range.points[1].day = invalid.range.points[0].day;
+        QVERIFY(read(invalid).isEmpty());
+        invalid = summary; invalid.range.points[0].metric.value = -1;
+        QVERIFY(read(invalid).isEmpty());
+        invalid = summary; invalid.range.stale = true;
+        QVERIFY(read(invalid).isEmpty());
+        invalid = summary; invalid.range.issue = Issue::Timeout;
+        QVERIFY(read(invalid).isEmpty());
+        invalid = summary; invalid.range.partial = true;
+        invalid.range.points[0].metric = {Status::Held};
+        QCOMPARE(read(invalid).value("state").toInt(), 2);
+        QVERIFY(read(invalid).value("coverage").toString().contains("5/7 observed"));
+        invalid = summary; invalid.range.end = summary.date.addDays(-1);
+        QVERIFY(read(invalid).isEmpty());
+        HealthModel::seedSession(summary); HealthModel model;
+        model.setRangeDays(30); QVERIFY(model.rangeAnalytics().isEmpty());
+        model.clearSession(); QVERIFY(model.rangeAnalytics().isEmpty());
+        HealthModel blank; QVERIFY(blank.rangeAnalytics().isEmpty());
+    }
+
+    void elapsedSleepAnalytics() {
+        using namespace GoogleHealth;
+        auto summary = liveFixture();
+        auto timeline = timelineFixture();
+        summary.primaryTimeline = timeline;
+        auto caption = [](const Summary &snapshot, int session = -1) {
+            HealthModel::seedSession(snapshot);
+            HealthModel model;
+            return model.sleepTimeline(session).value("analytics").toString();
+        };
+        QVERIFY(caption(summary).contains("83.3%"));
+        QVERIFY(caption(summary).contains("withheld"));
+        timeline.periods[2].duration = 3600000;
+        summary.primaryTimeline = timeline;
+        summary.sleepRecords = {{"Synthetic origin", "23:00 – 04:00", 240, true, timeline}};
+        QVERIFY(caption(summary).contains("80.0%"));
+        QVERIFY(caption(summary, 0).contains("not in-bed sleep efficiency"));
+        summary.primaryTimeline.periods[2].type = "UNKNOWN";
+        QVERIFY(caption(summary).contains("withheld"));
+        summary.primaryTimeline = timeline;
+        summary.primaryTimeline.periods[2].type = "RESTLESS";
+        QVERIFY(caption(summary).contains("withheld"));
+        summary.primaryTimeline = timeline;
+        summary.primaryTimeline.periods[2].type = "ASLEEP";
+        QVERIFY(caption(summary).contains("100.0%"));
+        summary.primaryTimeline = timeline;
+        summary.metrics[2].stale = true;
+        QVERIFY(caption(summary).contains("previous reading"));
+        summary.metrics[2].stale = false;
+        summary.primaryTimeline.periods[1].offset = 1;
+        QVERIFY(caption(summary).contains("unavailable"));
+        summary.primaryTimeline = timeline;
+        summary.primaryTimeline.duration = 172800001;
+        QVERIFY(caption(summary).contains("unavailable"));
     }
 
     void sleepTimelineAndStepGoalPreferences() {
@@ -441,6 +562,58 @@ private slots:
         QVERIFY(model.busy());
         model.clearSession();
         QVERIFY(!model.busy());
+    }
+
+    void stagedLiveRequiresExplicitRestoreAndSync() {
+        auto *app = QCoreApplication::instance();
+        const auto previous = app->property("sablehealthStagedLive");
+        app->setProperty("sablehealthStagedLive", true);
+        const auto reset = qScopeGuard([app, previous] { app->setProperty("sablehealthStagedLive", previous); });
+        auto store = std::make_shared<MemoryStore>();
+        const auto saved = QJsonDocument(QJsonObject{
+            {"schema", 1}, {"client_id", "synthetic.apps.googleusercontent.com"},
+            {"client_secret", ""}, {"refresh_token", "synthetic.refresh"},
+            {"scope", NativeAccount::scopes().join(' ')}
+        }).toJson(QJsonDocument::Compact);
+        QVERIFY(store->save(saved).status == CredentialStore::Status::Ready);
+        Manager manager;
+        bool browserCalled = false;
+        TestAccount account(&manager, [&](const QUrl &) { browserCalled = true; return false; }, store);
+        std::atomic_int reads{0};
+        std::atomic_bool denied{false};
+        HealthModel model(&account, [&](QDate date, const QByteArray &, const std::shared_ptr<std::atomic_bool> &) {
+            ++reads;
+            return GoogleHealth::Summary{date, {{0, denied.load()
+                ? GoogleHealth::Metric{GoogleHealth::Status::Denied, -1}
+                : GoogleHealth::Metric{GoogleHealth::Status::Available, 1234}}}};
+        });
+        QVERIFY(model.stagedLive() && !model.readEnabled());
+        model.refresh(); model.startStagedSync(); model.clearSession(); model.connectGoogle(QUrl{});
+        QCOMPARE(manager.calls, 0);
+        QCOMPARE(store->removals.load(), 0);
+        QCOMPARE(reads.load(), 0);
+        model.reconnect();
+        QTRY_VERIFY(model.connected() && !model.busy());
+        QCOMPARE(manager.calls, 1); QCOMPARE(manager.identityCalls, 1);
+        QVERIFY(!model.sessionActive() && !model.readEnabled() && !browserCalled);
+        model.setRecordDayOffset(1); model.openHistory(); model.setRangeDays(30); model.refresh();
+        model.closeHistory(); model.setRecordDayOffset(0);
+        QTest::qWait(100);
+        QCOMPARE(reads.load(), 0);
+        model.startStagedSync();
+        QTRY_VERIFY(model.sessionActive() && !model.busy());
+        QCOMPARE(reads.load(), 1);
+        QVERIFY(model.readEnabled());
+        model.startStagedSync(); model.clearSession();
+        QCOMPARE(reads.load(), 1);
+        QVERIFY(model.connected());
+        denied.store(true);
+        model.refresh();
+        QTRY_VERIFY(!model.connected() && !model.busy());
+        QCOMPARE(reads.load(), 2);
+        QCOMPARE(store->removals.load(), 0);
+        QCOMPARE(store->snapshot(), saved);
+        QVERIFY(!browserCalled);
     }
 
     void unlinkedAccountDoesNotReadHealthData() {

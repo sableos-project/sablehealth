@@ -9,6 +9,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QStandardPaths>
+#include <QScopeGuard>
 #include <QFont>
 #include <QGuiApplication>
 #include <QImage>
@@ -237,6 +238,87 @@ class UiTest final : public QObject {
         return physical && stableCapture(name, folder, true, true);
     }
 
+    void verifyPresentation(const QString &route, bool keyboard) {
+        const bool dashboard = route == "Dashboard";
+        const bool range = route == "Trends" || route == "History";
+        const bool data = dashboard || range || route == "Sleep" || route == "Move" || route == "Vitals";
+        QVERIFY(!item("dayToolbar") && !item("quickDay0") && !item("quickDay1"));
+        auto toolbar = item("presentationToolbar"); QVERIFY(toolbar);
+        QCOMPARE(toolbar->isVisible(), data);
+        if (!data) return;
+        const auto prefix = range ? QStringLiteral("history") : route.toLower();
+        auto graph = item(qPrintable(prefix + "GraphMode"));
+        auto text = item(qPrintable(prefix + "TextMode"));
+        QVERIFY(graph && text);
+        auto scroll = item("pageScroll"); QVERIFY(scroll);
+        for (auto *button : {graph, text}) {
+            QVERIFY(button->isVisible() && button->isEnabled());
+            QVERIFY(button->width() >= 48 && button->height() >= 48);
+            QVERIFY(button->width() <= 100);
+            QVERIFY(button->property("selectionControl").toBool());
+            QTRY_VERIFY(button->mapToItem(scroll, QPointF()).y() >= -1);
+            QTRY_VERIFY(button->mapToItem(scroll, QPointF()).y() + button->height() <= scroll->height() + 1);
+        }
+        QVERIFY(toolbar->width() <= scroll->width() * 0.55);
+        const auto original = m_model->recordDate();
+        const auto inViewport = [scroll](QQuickItem *visual) {
+            if (!visual || !visual->isVisible()) return false;
+            const auto top = visual->mapToItem(scroll, QPointF()).y();
+            return qMin(top + visual->height(), scroll->height()) - qMax(top, 0.0) >= 16;
+        };
+        if (range) {
+            for (const int days : {7, 30, 90}) {
+                auto period = item(qPrintable(QStringLiteral("historyDays%1").arg(days)));
+                QVERIFY(period && period->isVisible());
+                QVERIFY(period->width() >= 48 && period->height() >= 48);
+                QTRY_VERIFY(period->mapToItem(scroll, QPointF()).y() >= 0);
+                QTRY_VERIFY(period->mapToItem(scroll, QPointF()).y() + period->height() <= scroll->height() + 1);
+            }
+            auto previous = item("historyPreviousDay"); QVERIFY(previous);
+            QCOMPARE(previous->isVisible(), route == "History");
+        }
+        auto select = [&](QQuickItem *button, bool visual) {
+            if (keyboard) {
+                button->forceActiveFocus(Qt::TabFocusReason);
+                QTest::keyClick(m_window, Qt::Key_Return);
+            } else QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+            QTRY_VERIFY(button->property("selected").toBool());
+            if (dashboard) {
+                auto cards = item("dashboardCards"); QVERIFY(cards);
+                for (const auto id : {0, 3}) {
+                    auto card = findItem(cards, QStringLiteral("metricCard%1").arg(id));
+                    QVERIFY(card);
+                    QCOMPARE(card->property("showGraph").toBool(), visual);
+                }
+                auto steps = findItem(cards, QStringLiteral("metricCard0")); QVERIFY(steps);
+                auto sleep = findItem(cards, QStringLiteral("metricCard3")); QVERIFY(sleep);
+                auto ring = findItem(steps, QStringLiteral("stepsGoalRing")); QVERIFY(ring);
+                auto stages = findItem(sleep, QStringLiteral("sleepChronologyStrip")); QVERIFY(stages);
+                QTRY_COMPARE(ring->isVisible(), visual);
+                QTRY_COMPARE(stages->isVisible(), visual);
+                if (visual) QTRY_VERIFY(inViewport(ring));
+            } else if (route == "Sleep") {
+                QCOMPARE(item("sleepTransitionGraph")->isVisible(), visual);
+                if (visual) QTRY_VERIFY(inViewport(item("sleepTransitionGraph")));
+                QVERIFY(item("sleepPeriod0") && item("sleepPeriod0")->isVisible());
+            } else if (range) {
+                QCOMPARE(item("rangeChart")->isVisible(), visual);
+                QCOMPARE(item("historyTextRows")->isVisible(), !visual);
+                if (visual) QTRY_VERIFY(inViewport(item("rangePlot")));
+            } else {
+                auto chart = item(route == "Move" ? "stepsHistory" : "restingHistory");
+                QVERIFY(chart);
+                QCOMPARE(chart->property("showGraph").toBool(), visual);
+                auto plot = chart->findChild<QQuickItem *>("historyPlot"); QVERIFY(plot);
+                QCOMPARE(plot->isVisible(), visual);
+                if (visual) QTRY_VERIFY(inViewport(plot));
+            }
+            QCOMPARE(m_model->recordDate(), original);
+        };
+        select(text, false);
+        select(graph, true);
+    }
+
 private slots:
     void init() {
         m_qmlWarnings.clear();
@@ -300,6 +382,9 @@ private slots:
         for (int i = 0; i < 7; ++i)
             summary.range.points.append({summary.date.addDays(i - 6), (i % 2 == 0 && i != 0) ? GoogleHealth::Metric{} : GoogleHealth::Metric{Status::Available, 9950 + i * 10}});
         QVERIFY(load(summary)); QVERIFY(page("History"));
+        auto analytics = item("historyAnalyticsCaption"); QVERIFY(analytics);
+        QTRY_VERIFY(analytics->property("text").toString().contains("Summary withheld"));
+        QVERIFY(!item("historyAnalyticsValues")->isVisible());
         auto chart = item("rangeChart"); QVERIFY(chart);
         QTRY_VERIFY(chart->property("lower").toDouble() < 0);
         chart->forceActiveFocus(); QTest::keyClick(m_window, Qt::Key_Home);
@@ -424,29 +509,21 @@ private slots:
         QVERIFY(page("Dashboard"));
         QVERIFY(!item("quickSync"));
         QVERIFY(!item("historySync"));
-        QVERIFY(item("quickDay0"));
+        QVERIFY(!item("quickDay0") && !item("quickDay1"));
         QVERIFY(!item("demoButton"));
 
     }
 
-    void recordDayChoices() {
-        QVERIFY(page("Dashboard"));
-        QCOMPARE(m_model->recordDayOffset(), 0);
-        auto yesterday = item("quickDay1");
-        auto today = item("quickDay0");
-        QVERIFY(yesterday && today);
-        yesterday->forceActiveFocus(Qt::TabFocusReason);
-        QTest::keyClick(m_window, Qt::Key_Return);
-        QTRY_COMPARE(m_model->recordDayOffset(), 1);
-        QVERIFY(yesterday->property("selected").toBool());
-        today->forceActiveFocus(Qt::TabFocusReason);
-        QTest::keyClick(m_window, Qt::Key_Space);
-        QTRY_COMPARE(m_model->recordDayOffset(), 0);
-        QVERIFY(today->property("selected").toBool());
+    void currentDayWithoutTabs() {
+        for (const auto &route : {"Dashboard", "Sleep", "Move", "Vitals", "Trends", "History", "Sources", "Settings"}) {
+            QVERIFY(page(route));
+            QVERIFY(!item("dayToolbar") && !item("quickDay0") && !item("quickDay1"));
+            QCOMPARE(m_model->recordDayOffset(), 0);
+            QCOMPARE(m_model->recordDate(), QDate::currentDate().toString(Qt::ISODate));
+        }
         QVERIFY(!m_model->busy());
         QVERIFY(page("Sources"));
-        QVERIFY(!item("recordDay0"));
-        QVERIFY(!item("recordDay1"));
+        QVERIFY(!item("recordDay0") && !item("recordDay1"));
         QVERIFY(snapshot("sources-today-synthetic"));
     }
 
@@ -517,27 +594,26 @@ private slots:
     }
 
     void liveRecordsAndMissingGraphs() {
-        QVERIFY(page("Trends"));
-        for (const auto name : {"stepsHistory", "restingHistory"}) {
-            auto chart = item(name);
-            QVERIFY(chart);
+        for (const auto &route : {QStringLiteral("Move"), QStringLiteral("Vitals")}) {
+            QVERIFY(load());
+            QVERIFY(page(route));
+            const auto name = route == "Move" ? "stepsHistory" : "restingHistory";
+            auto chart = item(name); QVERIFY(chart);
             QVERIFY(samples(chart).isEmpty());
             auto plot = chart->findChild<QQuickItem *>("historyPlot");
             QVERIFY(plot && !plot->isVisible());
-        }
-        QVERIFY(fixture(true));
-        QVERIFY(m_health->setProperty("appearance", "Dark"));
-        for (const auto name : {"stepsHistory", "restingHistory"}) {
-            auto chart = item(name);
+            QVERIFY(fixture(true));
+            QVERIFY(m_health->setProperty("appearance", "Dark"));
+            chart = item(name); QVERIFY(chart);
             QTRY_COMPARE(samples(chart).size(), 7);
-            auto plot = chart->findChild<QQuickItem *>("historyPlot");
+            plot = chart->findChild<QQuickItem *>("historyPlot");
             QTRY_VERIFY(plot->isVisible());
             auto label = chart->findChild<QObject *>("historyValues");
             QVERIFY(label && label->property("text").toString().startsWith("Google Health"));
+            QVERIFY(snapshot("dark-live-fixture-" + route.toLower()));
+            QVERIFY(fixture(false));
+            QTRY_VERIFY(samples(item(name)).isEmpty());
         }
-        QVERIFY(snapshot("dark-live-fixture-trends"));
-        QVERIFY(fixture(false));
-        QTRY_VERIFY(samples(item("stepsHistory")).isEmpty());
     }
 
     void compactLiveStageTotals() {
@@ -859,34 +935,29 @@ private slots:
             auto heart = item("restingHistory"); QVERIFY(heart);
             QTRY_COMPARE(samples(heart), m_model->history(1));
             QVERIFY(page("Trends"));
-            QTRY_COMPARE(samples(steps), m_model->history(0));
-            QTRY_COMPARE(samples(heart), m_model->history(1));
+            QTRY_VERIFY(!m_model->busy());
+            QCOMPARE(m_model->rangeEndDate(), QDate::currentDate().toString(Qt::ISODate));
+            QTRY_COMPARE(m_model->rangeRows().size(), 7);
+            QVERIFY(!steps->isVisible() && !heart->isVisible());
             QVERIFY(page("Sources"));
             auto count = item("syncCoverage"); QVERIFY(count && count->isVisible());
             QTRY_VERIFY(count->property("text").toString().contains("Origins: 8 of 8"));
         };
         verifyPages(); QCOMPARE(refreshCalls.load(), 1);
         const auto today = m_model->metric(0).value("value");
+        // Daily screens share the current date; historical selection is independent.
         QVERIFY(page("Dashboard"));
-        auto yesterday = item("quickDay1"); QVERIFY(yesterday);
-        QVERIFY(QMetaObject::invokeMethod(yesterday, "clicked"));
-        QTRY_VERIFY(!m_model->busy() && m_model->sessionActive());
-        QCOMPARE(refreshCalls.load(), 2);
-        QVERIFY(m_model->metric(0).value("value") != today);
-        verifyPages(); QCOMPARE(refreshCalls.load(), 2);
-        QVERIFY(page("Dashboard"));
-        auto todayControl = item("quickDay0"); QVERIFY(todayControl);
-        QVERIFY(QMetaObject::invokeMethod(todayControl, "clicked"));
-        QTRY_COMPARE(m_model->metric(0).value("value"), today);
-        verifyPages(); QCOMPARE(refreshCalls.load(), 2);
+        QVERIFY(!item("quickDay0") && !item("quickDay1"));
+        QCOMPARE(m_model->recordDayOffset(), 0);
+        verifyPages(); QCOMPARE(refreshCalls.load(), 1);
 
         // One sync from Sources updates every retained screen, without a per-screen fetch.
         auto sync = item("syncNowButton"); QVERIFY(sync && sync->isVisible());
         QVERIFY(QMetaObject::invokeMethod(sync, "clicked"));
         QTRY_VERIFY(!m_model->busy());
-        QCOMPARE(refreshCalls.load(), 3);
+        QCOMPARE(refreshCalls.load(), 2);
         QVERIFY(m_model->metric(0).value("value") != today);
-        verifyPages(); QCOMPARE(refreshCalls.load(), 3);
+        verifyPages(); QCOMPARE(refreshCalls.load(), 2);
         for (int round = 0; round < 4; ++round) {
             QVERIFY(page("Vitals"));
             const int before = refreshCalls.load();
@@ -900,6 +971,191 @@ private slots:
             QTRY_COMPARE(samples(chart), m_model->history(1));
             m_window->requestUpdate(); QTest::qWait(30);
         }
+    }
+
+    void presentationAndDateContract() {
+        auto records = liveFixture();
+        records.primaryTimeline = timelineFixture();
+        QVERIFY(load(records));
+        m_model->setStepGoal(4000);
+        for (const auto &size : {QSize(411, 411), QSize(549, 549), QSize(432, 960)}) {
+            m_window->resize(size);
+            QTRY_COMPARE(m_health->property("width").toInt(), size.width());
+            for (const auto &theme : {"Light", "Dark"}) {
+                m_model->setAppearance(theme);
+                for (const auto &route : {"Dashboard", "Sleep", "Move", "Vitals", "Trends", "History", "Sources", "Settings"}) {
+                    QVERIFY(page(route));
+                    verifyPresentation(route, true);
+                }
+            }
+        }
+        QVERIFY(page("Dashboard"));
+        const auto saved = m_model->dashboardSlots();
+        auto text = item("dashboardTextMode"); QVERIFY(text);
+        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier,
+            text->mapToScene(QPointF(text->width() / 2, text->height() / 2)).toPoint());
+        QTRY_COMPARE(m_model->dashboardStyles(), QVariantList({0, 0, 0, 0}));
+        QVERIFY(load(records));
+        QCOMPARE(m_model->dashboardSlots(), saved);
+        QCOMPARE(m_model->dashboardStyles(), QVariantList({0, 0, 0, 0}));
+        QVERIFY(page("Trends"));
+        auto previous = item("historyPreviousDay"); QVERIFY(previous && !previous->isVisible());
+        for (const auto days : {30, 90, 7}) {
+            auto period = item(qPrintable(QStringLiteral("historyDays%1").arg(days))); QVERIFY(period && period->isVisible());
+            QVERIFY(QMetaObject::invokeMethod(period, "clicked"));
+            QCOMPARE(m_model->rangeDays(), days);
+        }
+        const auto selectedDay = m_model->recordDate();
+        QVERIFY(page("History"));
+        QVERIFY(previous->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(previous, "clicked"));
+        QCOMPARE(m_model->rangeDayOffset(), 1);
+        QCOMPARE(m_model->recordDate(), selectedDay);
+        QVERIFY(page("Trends"));
+        QCOMPARE(m_model->rangeDayOffset(), 0);
+        QCOMPARE(m_model->recordDate(), selectedDay);
+    }
+
+    void compactGraphPointerAndGaps() {
+        auto records = liveFixture();
+        records.primaryTimeline = timelineFixture();
+        const auto gap = GoogleHealth::MissingHistoryReading;
+        records.history[0] = {100, gap, 0, gap, 250, gap, 500};
+        records.history[1] = {60, gap, 63, gap, 61, gap, 62};
+        QVERIFY(load(records));
+        m_model->setStepGoal(0);
+        QTRY_VERIFY(m_window->isActive());
+        for (const auto &route : {"Dashboard", "Sleep", "Move", "Vitals", "Trends"}) {
+            QVERIFY(page(route));
+            const auto prefix = QString::fromLatin1(route) == "Trends" ? QStringLiteral("history") : QString::fromLatin1(route).toLower();
+            for (const auto &suffix : {"TextMode", "GraphMode"}) {
+                auto button = item(qPrintable(prefix + suffix)); QVERIFY(button);
+                QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier,
+                    button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint());
+                QTRY_VERIFY(button->property("selected").toBool());
+            }
+            if (QString::fromLatin1(route) == "Dashboard") {
+                auto cards = item("dashboardCards"); QVERIFY(cards);
+                auto steps = findItem(cards, QStringLiteral("metricCard0")); QVERIFY(steps);
+                auto sleep = findItem(cards, QStringLiteral("metricCard3")); QVERIFY(sleep);
+                QTRY_VERIFY(findItem(steps, QStringLiteral("stepGraphUnavailable"))->isVisible());
+                auto strip = findItem(sleep, QStringLiteral("sleepChronologyStrip")); QVERIFY(strip);
+                QTRY_VERIFY(strip->isVisible());
+                auto scroll = item("pageScroll"); QVERIFY(scroll);
+                QTRY_VERIFY(strip->mapToItem(scroll, QPointF()).y() + 8 < scroll->height());
+            }
+            const bool move = QString::fromLatin1(route) == "Move";
+            if (!move && QString::fromLatin1(route) != "Vitals") continue;
+            auto chart = item(move ? "stepsHistory" : "restingHistory"); QVERIFY(chart);
+            auto plot = chart->findChild<QQuickItem *>("historyPlot"); QVERIFY(plot);
+            QTRY_VERIFY(plot->isVisible());
+            const auto data = m_model->history(move ? 0 : 1);
+            QCOMPARE(data.size(), 7);
+            QVERIFY(!data[1].isValid() && !data[3].isValid());
+            QCOMPARE(data[2].toLongLong(), move ? 0 : 63);
+            auto label = chart->findChild<QObject *>("historyValues"); QVERIFY(label);
+            QVERIFY(label->property("text").toString().contains("—"));
+            // Inspect painted pixels, not merely a visible Canvas. Known gap
+            // column must be blank, known observed column must contain marks.
+            m_window->requestUpdate();
+            QTest::qWait(80);
+            auto grab = plot->grabToImage(); QVERIFY(grab);
+            QTRY_VERIFY(!grab->image().isNull());
+            const auto image = grab->image();
+            const auto marks = [&image](int day) {
+                int count = 0;
+                const int center = (2 * day + 1) * image.width() / 14;
+                for (int x = qMax(0, center - 3); x <= qMin(image.width() - 1, center + 3); ++x)
+                    for (int y = 0; y < image.height(); ++y) {
+                        const auto c = image.pixelColor(x, y);
+                        if (c.alpha() > 128 && c.blue() > c.red() + 20 && c.blue() > 100) ++count;
+                    }
+                return count;
+            };
+            QVERIFY(marks(4) > 0);
+            QCOMPARE(marks(3), 0);
+        }
+    }
+
+    void enlargedTextControls() {
+        auto records = liveFixture(); records.primaryTimeline = timelineFixture();
+        QVERIFY(load(records));
+        m_model->setStepGoal(4000);
+        m_window->resize(432, 960);
+        QTRY_COMPARE(m_health->property("width").toInt(), 432);
+        auto font = m_window->property("font").value<QFont>();
+        font.setPixelSize(20);
+        QVERIFY(m_window->setProperty("font", font));
+        for (const auto &route : {"Dashboard", "Sleep", "Move", "Vitals", "Trends"}) {
+            QVERIFY(page(route));
+            verifyPresentation(route, true);
+            const auto prefix = QString::fromLatin1(route) == "Trends" ? QStringLiteral("history") : QString::fromLatin1(route).toLower();
+            for (const auto &suffix : {"GraphMode", "TextMode"}) {
+                auto button = item(qPrintable(prefix + suffix)); QVERIFY(button);
+                auto content = qobject_cast<QQuickItem *>(button->property("contentItem").value<QObject *>());
+                QVERIFY(content);
+                QTRY_VERIFY(content->implicitHeight() <= button->height());
+            }
+        }
+    }
+
+    void stagedLiveSourcesControls() {
+        auto *app = QCoreApplication::instance();
+        const auto previous = app->property("sablehealthStagedLive");
+        app->setProperty("sablehealthStagedLive", true);
+        const auto reset = qScopeGuard([app, previous] { app->setProperty("sablehealthStagedLive", previous); });
+        QVERIFY(load());
+        QVERIFY(m_model->stagedLive() && !m_model->readEnabled());
+        QVERIFY(!m_health->property("refreshAvailable").toBool());
+        QVERIFY(page("Sources"));
+        auto restore = item("connectGoogleButton"); QVERIFY(restore);
+        QTRY_VERIFY(restore->isVisible() && restore->isEnabled());
+        QCOMPARE(restore->property("text").toString(), QStringLiteral("Restore saved account"));
+        auto sync = item("syncNowButton"); QVERIFY(sync);
+        auto disconnect = item("disconnectButton"); QVERIFY(disconnect);
+        QVERIFY(!sync->isVisible() && !disconnect->isVisible());
+        QVERIFY(!m_model->sessionActive() && !m_model->connected());
+    }
+
+    void qualificationPerformance() {
+        useTestAccount = true; refreshCalls = 0;
+        QElapsedTimer timer; timer.start();
+        QVERIFY(load());
+        QTRY_VERIFY(m_window->isActive());
+        const auto engineMs = timer.elapsed();
+        QTemporaryFile client; QVERIFY(client.open());
+        client.write(R"({"installed":{"client_id":"synthetic.apps.googleusercontent.com"}})");
+        client.flush();
+        m_model->connectGoogle(QUrl::fromLocalFile(client.fileName()));
+        QTRY_VERIFY(m_model->connected() && !m_model->busy() && m_model->sessionActive());
+        QCOMPARE(refreshCalls.load(), 1);
+        timer.restart();
+        for (int i = 0; i < 10; ++i) {
+            for (const auto &name : {"Dashboard", "Sleep", "Move", "Vitals", "Sources"}) {
+                QVERIFY(page(name));
+                QCoreApplication::processEvents();
+            }
+        }
+        const auto navigationMs = timer.elapsed();
+        QCOMPARE(refreshCalls.load(), 1);
+        QVERIFY(page("Dashboard"));
+        timer.restart();
+        QVERIFY(QMetaObject::invokeMethod(m_health, "refreshView"));
+        QTRY_VERIFY(!m_model->busy());
+        const auto refreshMs = timer.elapsed();
+        QCOMPARE(refreshCalls.load(), 2);
+        QFile status("/proc/self/status"); QVERIFY(status.open(QIODevice::ReadOnly));
+        qint64 peakKiB = 0;
+        for (const auto &line : status.readAll().split('\n')) {
+            if (!line.startsWith("VmHWM:")) continue;
+            const auto fields = line.simplified().split(' ');
+            if (fields.size() == 3 && fields[2] == "kB") peakKiB = fields[1].toLongLong();
+        }
+        qInfo().noquote() << QStringLiteral("SH_N5_PERF engine_ms=%1 navigation50_ms=%2 synthetic_refresh_ms=%3 peak_kib=%4 reads=2")
+            .arg(engineMs).arg(navigationMs).arg(refreshMs).arg(peakKiB);
+        // Conservative qualification limits, not published real-network latency targets.
+        QVERIFY(engineMs <= 10000 && navigationMs <= 15000 && refreshMs <= 5000);
+        QVERIFY(peakKiB > 0 && peakKiB <= 768 * 1024);
     }
 
     // The same UI binary can route through every screen on the physical compositor.
@@ -919,10 +1175,38 @@ private slots:
             for (const auto &name : {"Dashboard", "Sleep", "Move", "Vitals", "Trends", "History", "Sources", "Settings", "Help", "Methods"}) {
                 QVERIFY(page(name));
                 QTRY_COMPARE(m_health->property("page").toString(), QString::fromLatin1(name));
+                if (QString::fromLatin1(name) == QStringLiteral("History")) {
+                    auto coverage = item("historyAnalyticsCoverage");
+                    QVERIFY(coverage);
+                    QTRY_VERIFY(coverage->property("text").toString().contains("6/7 observed"));
+                    auto values = item("historyAnalyticsValues"); QVERIFY(values);
+                    QTRY_VERIFY(values->property("text").toString().contains("Mean 208"));
+                }
+                verifyPresentation(QString::fromLatin1(name), false);
                 QVERIFY(snapshot(QString("route-") + theme + '-' + name));
+                if (item("presentationToolbar")->isVisible()) {
+                    const auto route = QString::fromLatin1(name);
+                    const auto prefix = route == "Trends" || route == "History" ? QStringLiteral("history") : route.toLower();
+                    auto text = item(qPrintable(prefix + "TextMode")); QVERIFY(text);
+                    QVERIFY(QMetaObject::invokeMethod(text, "clicked"));
+                    QTRY_VERIFY(text->property("selected").toBool());
+                    QVERIFY(snapshot(QString("route-") + theme + '-' + name + "-Text"));
+                    auto graph = item(qPrintable(prefix + "GraphMode")); QVERIFY(graph);
+                    QVERIFY(QMetaObject::invokeMethod(graph, "clicked"));
+                    QTRY_VERIFY(graph->property("selected").toBool());
+                }
+                if (QString::fromLatin1(name) == QStringLiteral("History")) {
+                    QVERIFY(revealEvidenceItem(item("historyAnalytics")));
+                    QVERIFY(snapshot(QString("route-") + theme + "-History-Analytics"));
+                }
                 if (QString::fromLatin1(name) == QStringLiteral("Sleep")) {
+                    auto analysis = item("sleepAnalytics"); QVERIFY(analysis);
+                    QTRY_VERIFY(analysis->property("text").toString().contains("83.3%"));
+                    QTRY_VERIFY(analysis->property("text").toString().contains("withheld"));
                     QVERIFY(revealEvidenceItem(item("sleepTransitionGraph")));
                     QVERIFY(snapshot(QString("route-") + theme + "-Sleep-Timeline"));
+                    QVERIFY(revealEvidenceItem(analysis));
+                    QVERIFY(snapshot(QString("route-") + theme + "-Sleep-Analytics"));
                     QVERIFY(revealEvidenceItem(item("sleepPeriod0")));
                     QVERIFY(snapshot(QString("route-") + theme + "-Sleep-Periods"));
                 }
@@ -936,8 +1220,8 @@ private slots:
         summary.history.insert(1, {80, 84, 83, 90, 88, 81, 85});
         QVERIFY(load(summary));
         QTRY_VERIFY(m_window->isActive());
-        QVERIFY(page("Trends"));
         for (const auto name : {"stepsHistory", "restingHistory"}) {
+            QVERIFY(page(QString::fromLatin1(name) == "stepsHistory" ? "Move" : "Vitals"));
             auto chart = item(name);
             QVERIFY(chart);
             QTRY_COMPARE(samples(chart).size(), 7);

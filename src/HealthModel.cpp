@@ -79,12 +79,14 @@ QString multipleDetail(const GoogleHealth::Metric &metric) {
 
 HealthModel::HealthModel(QObject *parent) : HealthModel(new NativeAccount, {}, parent) {
     m_account->setParent(this);
-    if (!sessionActive() && !QCoreApplication::instance()->property("sablehealthSmoke").toBool() && !QStandardPaths::isTestModeEnabled())
+    if (!m_stagedLive && !sessionActive() && !QCoreApplication::instance()->property("sablehealthSmoke").toBool() && !QStandardPaths::isTestModeEnabled())
         QTimer::singleShot(0, m_account, &NativeAccount::restore);
 }
 
 HealthModel::HealthModel(NativeAccount *account, Reader reader, QObject *parent)
     : QObject(parent), m_summary(std::exchange(pendingSummary, {})), m_account(account), m_fetch(std::move(reader)) {
+    m_stagedLive = QCoreApplication::instance()->property("sablehealthStagedLive").toBool();
+    m_account->setPreserveSavedConnection(m_stagedLive);
     const auto settings = Preferences::load(m_preferencesFile);
     m_preferences = settings.state;
     m_preferencesStatus = settings.status;
@@ -100,6 +102,12 @@ HealthModel::HealthModel(NativeAccount *account, Reader reader, QObject *parent)
     // A progress tick changes a caption, not every graph, model and delegate.
     connect(&m_progressTimer, &QTimer::timeout, this, &HealthModel::statusChanged);
     connect(m_account, &NativeAccount::authorized, this, [this] {
+        if (!readEnabled()) {
+            m_status = QStringLiteral("Saved account ready · Start sync in Sources");
+            qInfo("SH_N5_STAGE_ACCOUNT_READY");
+            emit sessionChanged();
+            return;
+        }
         m_refreshTimer.start();
         requestRead();
     });
@@ -149,11 +157,12 @@ void HealthModel::publishDaily(const GoogleHealth::Summary &snapshot) {
     if (snapshot.date != selectedDate() || m_cancel->load()) return;
     auto next = snapshot;
     retainPrevious(m_readBaseline, next);
-    if (m_readBaseline.range.end == next.date && m_readBaseline.range.query == m_query) {
+    if (m_readBaseline.range.end == rangeEnd() && m_readBaseline.range.query == m_query) {
         next.range = m_readBaseline.range;
         next.range.stale = true;
     }
     m_summary = std::move(next);
+    if (m_stagedLive) qInfo("SH_N5_STAGE_PROVISIONAL_PUBLISH");
     notifyData();
     emit sessionChanged();
 }
@@ -220,8 +229,10 @@ void HealthModel::finishRead() {
     m_summary = std::move(next);
     retainSnapshot();
     m_status.clear();
+    if (m_stagedLive) qInfo("SH_N5_STAGE_FINAL_PUBLISH");
     notifyData();
     emit sessionChanged();
+    if (m_stagedLive) qInfo("SH_N5_STAGE_READ_COMPLETE");
     if (qEnvironmentVariableIntValue("SABLEHEALTH_SYNC_DIAGNOSTICS") == 1) {
         qInfo().noquote() << "SH_SYNC_DIAGNOSTICS_BEGIN";
         qInfo().noquote() << syncCoverage();
@@ -242,6 +253,7 @@ bool HealthModel::busy() const { return m_reading || m_account->pending(); }
 bool HealthModel::connected() const { return m_account->connected(); }
 
 void HealthModel::connectGoogle(const QUrl &file) {
+    if (m_stagedLive) return;
     m_retriedAccess = false;
     clearSession();
     m_account->authorize(file);
@@ -258,15 +270,30 @@ void HealthModel::connectGooglePath(const QString &path) {
     connectGoogle(QDir::isAbsolutePath(path) && QFileInfo(path).isFile() ? QUrl::fromLocalFile(path) : QUrl{});
 }
 
+void HealthModel::reconnect() {
+    if (m_stagedLive && (busy() || connected())) return;
+    if (m_stagedLive) qInfo("SH_N5_STAGE_ACCOUNT_BEGIN");
+    m_account->restore();
+}
+
+void HealthModel::startStagedSync() {
+    if (!m_stagedLive || readEnabled() || busy() || !connected()) return;
+    m_stagedSyncAllowed = true;
+    qInfo("SH_N5_STAGE_SYNC_ALLOWED");
+    m_refreshTimer.start();
+    refresh();
+}
+
 void HealthModel::requestRead() {
-    if (!connected()) return;
+    if (!readEnabled() || !connected()) return;
     m_readQueued = true;
     if (!busy()) refresh();
 }
 
 void HealthModel::refresh() {
-    if (!connected() || busy())
+    if (!readEnabled() || !connected() || busy())
         return;
+    if (m_stagedLive) qInfo("SH_N5_STAGE_READ_BEGIN");
     m_readQueued = false;
     m_readGeneration = m_generation;
     auto token = m_account->token();
@@ -276,6 +303,7 @@ void HealthModel::refresh() {
     const auto fetch = m_fetch;
     const auto query = m_query;
     const auto date = selectedDate();
+    const auto historyEnd = rangeEnd();
     m_readDate = date;
     if (m_summary.date.isValid() && m_summary.date != date) {
         m_summary = {};
@@ -287,12 +315,12 @@ void HealthModel::refresh() {
     m_elapsed.start();
     m_reading = true;
     m_progressTimer.start();
-    m_reader.setFuture(QtConcurrent::run([token, cancelled, fetch, date, query](QPromise<GoogleHealth::Summary> &promise) mutable {
+    m_reader.setFuture(QtConcurrent::run([token, cancelled, fetch, date, query, historyEnd](QPromise<GoogleHealth::Summary> &promise) mutable {
         const auto progress = [&](const GoogleHealth::Summary &snapshot) {
             if (!cancelled->load()) promise.addResult(snapshot);
         };
         auto result = fetch ? fetch(date, token, cancelled)
-            : GoogleHealth::fetchSession(date, token, [cancelled] { return cancelled->load(); }, query, progress);
+            : GoogleHealth::fetchSession(date, token, [cancelled] { return cancelled->load(); }, query, progress, historyEnd);
         token.fill('\0');
         promise.addResult(std::move(result));
     }));
@@ -304,7 +332,7 @@ QDate HealthModel::selectedDate() const { return QDate::currentDate().addDays(-m
 QString HealthModel::recordDate() const { return selectedDate().toString(Qt::ISODate); }
 
 bool HealthModel::needsRange() const {
-    return m_query.enabled && (!(m_summary.range.query == m_query) || m_summary.range.end != selectedDate()
+    return m_query.enabled && (!(m_summary.range.query == m_query) || m_summary.range.end != rangeEnd()
                                || m_summary.range.issue != GoogleHealth::Issue::None || m_summary.range.partial);
 }
 
@@ -454,6 +482,7 @@ QString HealthModel::sourceSleepNote() const {
 }
 
 void HealthModel::clearSession() {
+    if (m_stagedLive) return;
     const bool hadState = sessionActive() || !m_summary.metrics.isEmpty() || connected()
                           || m_account->pending() || m_account->remembered();
     const auto generation = ++m_generation;
@@ -549,7 +578,8 @@ QVariantMap HealthModel::metric(int id, bool live) const {
 
 QVariantList HealthModel::history(int series) const {
     QVariantList result;
-    for (const auto value : m_summary.history.value(series)) result.append(value);
+    for (const auto value : m_summary.history.value(series))
+        result.append(value == GoogleHealth::MissingHistoryReading ? QVariant{} : QVariant::fromValue(value));
     return result;
 }
 
@@ -563,6 +593,35 @@ double HealthModel::stepProgress() const {
     const auto steps = m_summary.metrics.value(0);
     return sessionActive() && steps.status == GoogleHealth::Status::Available && stepGoal() > 0
         ? double(steps.value) / stepGoal() : -1.0;
+}
+
+namespace {
+QString sessionAnalytics(const GoogleHealth::SleepTimeline &timeline, bool stale) {
+    if (stale) return QStringLiteral("Stage analysis withheld · previous reading.");
+    if (sh_session_percentage(timeline.duration, 0) < 0 || timeline.periods.size() > 2048)
+        return QStringLiteral("Stage analysis unavailable.");
+    qint64 end = 0, covered = 0, asleep = 0;
+    bool classified = true;
+    for (const auto &period : timeline.periods) {
+        if (period.offset < end || period.offset > timeline.duration || period.duration <= 0
+            || period.duration > timeline.duration - period.offset)
+            return QStringLiteral("Stage analysis unavailable.");
+        end = period.offset + period.duration;
+        covered += period.duration;
+        if (QStringList{"LIGHT", "DEEP", "REM", "ASLEEP"}.contains(period.type))
+            asleep += period.duration;
+        else if (period.type != "AWAKE") classified = false;
+    }
+    const auto percent = [](int tenths) {
+        return QStringLiteral("%1%").arg(tenths / 10.0, 0, 'f', 1);
+    };
+    const auto coverage = QStringLiteral("Reported stage coverage: %1 of session elapsed time.")
+        .arg(percent(sh_session_percentage(timeline.duration, covered)));
+    if (covered != timeline.duration || !classified)
+        return coverage + QStringLiteral(" Asleep/session withheld · gaps or unclassified stages.");
+    return coverage + QStringLiteral(" Reported asleep/session: %1 · not in-bed sleep efficiency.")
+        .arg(percent(sh_session_percentage(timeline.duration, asleep)));
+}
 }
 
 QVariantMap HealthModel::sleepTimeline(int session) const {
@@ -600,7 +659,8 @@ QVariantMap HealthModel::sleepTimeline(int session) const {
                 {"duration", durationText(duration)}, {"fraction", double(duration) / timeline.duration}});
     }
     return {{"periods", periods}, {"totals", totals}, {"start", timeline.start}, {"end", timeline.end},
-        {"stale", session == -1 && m_summary.metrics.value(2).stale}, {"gap", covered < timeline.duration}};
+        {"stale", session == -1 && m_summary.metrics.value(2).stale}, {"gap", covered < timeline.duration},
+        {"analytics", sessionAnalytics(timeline, session == -1 && m_summary.metrics.value(2).stale)}};
 }
 
 QVariantList HealthModel::sleepSegments() const {

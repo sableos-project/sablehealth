@@ -3,7 +3,19 @@
 
 #include <cstdint>
 
+// C ABI by value: no pointers to mutable storage or ownership transfer.
+struct ShRangeInput {
+    std::int64_t values[90];
+    std::int32_t days, metric;
+};
+struct ShRangeStats {
+    std::int64_t mean, minimum, maximum;
+    std::int32_t observed, missing, held, ambiguous, current, uncertain, state, reserved;
+};
+static_assert(sizeof(ShRangeInput) == 728 && sizeof(ShRangeStats) == 56);
 extern "C" {
+ShRangeStats sh_observed_stats(ShRangeInput input);
+std::int32_t sh_session_percentage(std::int64_t elapsed, std::int64_t part);
 std::int32_t sh_widget_count();
 const char *sh_widget_name(std::int32_t id);
 std::int32_t sh_default_widget(std::int32_t slot);

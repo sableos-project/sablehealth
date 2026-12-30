@@ -17,104 +17,46 @@ Column {
         return true
     }
     property bool graphMode: true
+    required property bool allowEarlierDates
+    signal exploreEarlier()
     spacing: 8
-    ComboBox {
-        id: metricPicker
-        objectName: "historyMetricPicker"
-        width: screen.width
-        height: Math.max(48, implicitHeight)
-        model: HealthModel.rangeMetrics
-        textRole: "name"
-        valueRole: "id"
-        currentIndex: HealthModel.rangeMetricIndex
-        Accessible.name: qsTr("History metric")
-        onActivated: HealthModel.rangeMetric = currentValue
-    }
-    Label {
-        width: screen.width
-        text: HealthModel.rangeTitle
-        textFormat: Text.PlainText
-        wrapMode: Text.Wrap
-        color: screen.ink
-        font.bold: true
-    }
-    Row {
-        id: periods
+    Flow {
+        id: filters
         width: screen.width
         spacing: 5
-        Repeater {
-            model: [7, 30, 90]
-            delegate: ActionButton {
-                required property int modelData
-                objectName: "historyDays" + modelData
-                text: qsTr("%1 days").arg(modelData)
-                width: Math.floor((periods.width - 2 * periods.spacing) / 3)
-                selected: HealthModel.rangeDays === modelData
-                ink: screen.ink; surface: screen.surface; accent: screen.accent
-                onClicked: HealthModel.rangeDays = modelData
+        readonly property bool sideBySide: width >= 340
+        Row {
+            id: periods
+            width: filters.sideBySide ? Math.min(180, Math.floor(filters.width * 0.48)) : filters.width
+            spacing: 3
+            Repeater {
+                model: [7, 30, 90]
+                delegate: ActionButton {
+                    required property int modelData
+                    objectName: "historyDays" + modelData
+                    text: qsTr("%1d").arg(modelData)
+                    Accessible.name: qsTr("%1 days").arg(modelData)
+                    width: Math.floor((periods.width - 2 * periods.spacing) / 3)
+                    selectionControl: true
+                    selected: HealthModel.rangeDays === modelData
+                    ink: screen.ink; surface: screen.surface; accent: screen.accent
+                    onClicked: HealthModel.rangeDays = modelData
+                }
             }
         }
-    }
-    Label {
-        width: screen.width
-        text: qsTr("Window ends %1").arg(HealthModel.recordDate)
-        wrapMode: Text.Wrap
-        color: screen.secondary
-    }
-    Row {
-        id: dates
-        width: screen.width
-        spacing: 5
-        ActionButton {
-            objectName: "historyPreviousDay"
-            text: qsTr("Previous day")
-            width: Math.floor((dates.width - 2 * dates.spacing) / 3)
-            enabled: HealthModel.recordDayOffset < 365
-            ink: screen.ink; surface: screen.surface; accent: screen.accent
-            onClicked: HealthModel.recordDayOffset += 1
-        }
-        ActionButton {
-            objectName: "historyToday"
-            text: qsTr("Today")
-            width: Math.floor((dates.width - 2 * dates.spacing) / 3)
-            ink: screen.ink; surface: screen.surface; accent: screen.accent
-            onClicked: HealthModel.recordDayOffset = 0
-        }
-        ActionButton {
-            objectName: "historyNextDay"
-            text: qsTr("Next day")
-            width: Math.floor((dates.width - 2 * dates.spacing) / 3)
-            enabled: HealthModel.recordDayOffset > 0
-            ink: screen.ink; surface: screen.surface; accent: screen.accent
-            onClicked: HealthModel.recordDayOffset -= 1
-        }
-    }
-    Label {
-        objectName: "historyReadStatus"
-        width: screen.width
-        text: HealthModel.rangeStatus
-        wrapMode: Text.Wrap
-        color: screen.secondary
-    }
-    Row {
-        id: displayMode
-        width: screen.width
-        spacing: 6
-        ActionButton {
-            objectName: "historyGraphMode"
-            text: qsTr("Graph")
-            width: (displayMode.width - displayMode.spacing) / 2
-            selected: screen.graphMode
-            ink: screen.ink; surface: screen.surface; accent: screen.accent
-            onClicked: screen.graphMode = true
-        }
-        ActionButton {
-            objectName: "historyTextMode"
-            text: qsTr("Text")
-            width: (displayMode.width - displayMode.spacing) / 2
-            selected: !screen.graphMode
-            ink: screen.ink; surface: screen.surface; accent: screen.accent
-            onClicked: screen.graphMode = false
+        ComboBox {
+            id: metricPicker
+            objectName: "historyMetricPicker"
+            width: filters.sideBySide ? filters.width - periods.width - filters.spacing : filters.width
+            height: Math.max(48, implicitHeight)
+            model: HealthModel.rangeMetrics
+            textRole: "name"
+            valueRole: "id"
+            currentIndex: HealthModel.rangeMetricIndex
+            Accessible.name: qsTr("History metric")
+            popup.width: screen.width
+            popup.x: -metricPicker.x
+            onActivated: HealthModel.rangeMetric = currentValue
         }
     }
     RangeChart {
@@ -124,6 +66,97 @@ Column {
         plotType: HealthModel.rangePlot
         unit: HealthModel.rangeUnit
         ink: screen.ink; secondary: screen.secondary; surface: screen.surface; accent: screen.accent
+    }
+    Label {
+        width: screen.width
+        text: qsTr("Window ends %1").arg(HealthModel.rangeEndDate)
+        wrapMode: Text.Wrap
+        color: screen.secondary
+    }
+    Row {
+        id: dates
+        visible: screen.allowEarlierDates
+        width: screen.width
+        spacing: 5
+        ActionButton {
+            objectName: "historyPreviousDay"
+            text: qsTr("Previous day")
+            width: Math.floor((dates.width - 2 * dates.spacing) / 3)
+            enabled: HealthModel.rangeDayOffset < 365
+            ink: screen.ink; surface: screen.surface; accent: screen.accent
+            onClicked: HealthModel.rangeDayOffset += 1
+        }
+        ActionButton {
+            objectName: "historyToday"
+            text: qsTr("Latest")
+            width: Math.floor((dates.width - 2 * dates.spacing) / 3)
+            ink: screen.ink; surface: screen.surface; accent: screen.accent
+            onClicked: HealthModel.rangeDayOffset = 0
+        }
+        ActionButton {
+            objectName: "historyNextDay"
+            text: qsTr("Next day")
+            width: Math.floor((dates.width - 2 * dates.spacing) / 3)
+            enabled: HealthModel.rangeDayOffset > 0
+            ink: screen.ink; surface: screen.surface; accent: screen.accent
+            onClicked: HealthModel.rangeDayOffset -= 1
+        }
+    }
+    ActionButton {
+        objectName: "exploreHistoryButton"
+        visible: !screen.allowEarlierDates
+        width: screen.width
+        text: qsTr("Explore earlier dates")
+        ink: screen.ink; surface: screen.surface; accent: screen.accent
+        onClicked: screen.exploreEarlier()
+    }
+    Rectangle {
+        id: summaryCard
+        objectName: "historyAnalytics"
+        width: screen.width
+        color: screen.surface
+        radius: 12
+        implicitHeight: statsColumn.implicitHeight + 20
+        readonly property var analysis: screen.visible ? HealthModel.rangeAnalytics : ({})
+        Column {
+            id: statsColumn
+            x: 10; y: 10
+            width: Math.max(1, summaryCard.width - 20)
+            spacing: 5
+            Label {
+                width: statsColumn.width
+                text: qsTr("Observed-day summary")
+                font.bold: true; color: screen.ink; wrapMode: Text.Wrap
+            }
+            Label {
+                objectName: "historyAnalyticsValues"
+                visible: summaryCard.analysis.state === 2
+                width: statsColumn.width
+                text: visible ? qsTr("Mean %1 · Min %2 · Max %3")
+                    .arg(summaryCard.analysis.mean).arg(summaryCard.analysis.minimum).arg(summaryCard.analysis.maximum) : ""
+                textFormat: Text.PlainText
+                font.bold: true; color: screen.ink; wrapMode: Text.Wrap
+            }
+            Label {
+                objectName: "historyAnalyticsCoverage"
+                visible: !!summaryCard.analysis.coverage
+                width: statsColumn.width
+                text: summaryCard.analysis.coverage || ""
+                textFormat: Text.PlainText; color: screen.secondary; wrapMode: Text.Wrap
+            }
+            Label {
+                objectName: "historyAnalyticsCaption"
+                width: statsColumn.width
+                text: summaryCard.analysis.caption || qsTr("No current validated history window.")
+                textFormat: Text.PlainText; color: screen.secondary; wrapMode: Text.Wrap
+            }
+            Label {
+                visible: !!summaryCard.analysis.source
+                width: statsColumn.width
+                text: summaryCard.analysis.source || ""
+                textFormat: Text.PlainText; color: screen.secondary; wrapMode: Text.Wrap
+            }
+        }
     }
     Column {
         id: textRows

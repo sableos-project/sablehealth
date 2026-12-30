@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "HealthModel.h"
 #include <QCommandLineParser>
+#include <QDebug>
 #include <QFile>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlError>
 #include <QQuickStyle>
+#include <QQuickWindow>
 #include <QTimer>
 #include <QVariant>
 #include <QWindow>
@@ -19,9 +21,16 @@ int main(int argc, char *argv[]) {
         fprintf(stdout, "%s\n", ready ? "KEYRING_READY" : "KEYRING_LOCKED_OR_UNAVAILABLE");
         return ready ? 0 : 3;
     }
+    for (int i = 1; i < argc; ++i) {
+        if (QByteArray(argv[i]) == "--staged-live") {
+            fprintf(stderr, "SH_N5_STAGE_PROCESS_BEGIN\n");
+            fflush(stderr);
+            break;
+        }
+    }
     QGuiApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("Sable Health"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.6.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.9.0"));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     QCommandLineParser parser;
     parser.addHelpOption();
@@ -33,7 +42,14 @@ int main(int argc, char *argv[]) {
     const QCommandLineOption session(QStringLiteral("google-health-session"),
         QStringLiteral("Read a single approved access token from stdin; developer session only."));
     parser.addOption(session);
+    const QCommandLineOption staged(QStringLiteral("staged-live"),
+        QStringLiteral("Diagnostic preview: wait for explicit account restoration and sync in Sources."));
+    parser.addOption(staged);
     parser.process(app);
+    if (parser.isSet(staged) && (parser.isSet(smoke) || parser.isSet(session)))
+        return 2;
+    app.setProperty("sablehealthStagedLive", parser.isSet(staged));
+    if (parser.isSet(staged)) qInfo("SH_N5_STAGE_GUI_READY");
     app.setProperty("sablehealthSmoke", parser.isSet(smoke));
     if (parser.isSet(session)) {
         if (parser.isSet(smoke))
@@ -69,6 +85,18 @@ int main(int argc, char *argv[]) {
         if (!widthOk || !heightOk || width < 240 || height < 240 || width > 4096 || height > 4096 || !window)
             return 2;
         window->resize(width, height);
+    }
+    bool firstFrame = false;
+    if (parser.isSet(staged)) {
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        if (!window) return 2;
+        qInfo("SH_N5_STAGE_QML_READY");
+        QObject::connect(window, &QQuickWindow::frameSwapped, &app, [&firstFrame] {
+            if (!firstFrame) {
+                firstFrame = true;
+                qInfo("SH_N5_STAGE_FIRST_FRAME");
+            }
+        }, Qt::QueuedConnection);
     }
     if (parser.isSet(smoke)) {
         auto *view = engine.rootObjects().first()->findChild<QObject *>(QStringLiteral("healthApp"));

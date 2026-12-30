@@ -1,6 +1,14 @@
 # Security and privacy
 
-## Current 0.6.0 boundary
+## Current 0.9.0 candidate boundary
+
+SH-N5 preserves N4 analytics, the existing three read-only scopes, keyring envelope and bounded serialized reader. Only range-end selection changes: the requested history endpoint window is independent of the daily date. It is bounded to 365 days back and 7/30/90-day windows; mismatched results are rejected and no health records are stored on disk. Dashboard presentation writes only existing validated non-health preferences. New performance diagnostics use synthetic data and fixed aggregate durations/peak process memory, not account data. No new permissions or dependencies.
+
+SH-N4 performs in-memory bounded descriptive calculations only; no new inputs, destinations, permissions, persistence, personal baselines or clinical scores. No raw health values or analytics in diagnostic receipts. History and stage statistics clear with the existing session and selection. The prior SH-N3 owner live acceptance and green CI do not qualify the new candidate.
+
+SH-N5-R2 removes the daily-selector UI and retains sparse seven-day readings in session memory only. Missing-day slots are nonnumeric in presentation. No new destination, scope, permission, account change or persistence; no owner live health recording. R1 staged startup remains opt-in for diagnosis, without claiming a reboot fix.
+
+## SH-N3 0.6.0 boundary
 
 SH-N3 adds in-memory stage intervals bounded to a session of at most 48 hours and no more than 2048 reported stages. Invalid/overlapping chronology is withheld without fabricating stage order. Stage/source labels are rendered as plain text. Settings persist only layout, theme and an optional goal; schema 1 remains readable. No change to OAuth, Google scopes, persistence of health records or network destinations. Test binaries and synthetic screenshots are staged outside the installed executable; device QA disables the real D-Bus session and isolates configuration/home before invoking those binaries. No actual health or account screenshots are collected.
 

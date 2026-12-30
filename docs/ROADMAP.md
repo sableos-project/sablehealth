@@ -9,7 +9,7 @@
 | SH-N2.1 | 0.4.1 | Live-only UI, system-keyring refresh grant and silent reconnection |
 | SH-N3 | 0.6.0 | Android-informed UI, single refresh, sleep chronology, automated screen QA |
 | SH-N4 | 0.8.0 | Transparent source-aware analytics; no unsupported/proprietary scores |
-| SH-N5 | 0.9.0 | Native cross-build, performance, accessibility, device regression and security |
+| SH-N5 | 0.9.0 | Consolidated SH-N4 analytics, corrected daily/range navigation and presentation, native cross-build, performance, accessibility, device regression and security |
 | SH-N6 | 1.0.0 | Pinned native OS integration and owner acceptance |
 
 Sibling repositories unchanged; do not reopen prior Android M8-G technical acceptance or reinterpret its owner closure as full qualification. Only official Google Health read scopes planned. No Gadgetbridge, direct ring/watch data, Health Connect, Android app or cloud service. Each milestone has independent source identity, CI, local test and device gates; an unexecuted test is not PASS.
@@ -26,4 +26,8 @@ PR #3 is merged at c81731f39f6a46a763ec5f2c2b8de8c37a857b5d. SH-N3 is the owner-
 Owner direction: Google integration has passed the requested live checks. Remove product Demo and park reboot resolution. SH-N2.1 adds remembered consent and focused live displays; its new storage/refresh paths require independent qualification. No repeat manual Demo acceptance is requested.
 
 
-SH-N3 R4 remains in ZIP-first development. R3's owner build/synthetic tests passed but native live sync and Vitals reboot acceptance are HOLD. R4 addresses shared data presentation, date selection, bounded phase scheduling and a privacy-safe incident census; no OS or companion-project changes. No release or PR until user validation.
+SH-N3 (0.6.0) merged in PR #4 at `2722b2485957492c3a5b6b4328b2f104196350ef`, following owner Titan 2 acceptance of 13/13 daily and 8/8 origins, shared Today/Yesterday navigation and pull-to-refresh. All three PR checks passed. Earlier reboot cause remains unresolved. SH-N4 (0.8.0) is the next ZIP-first candidate; see [methods and acceptance](SH_N4.md). No OS or companion changes.
+
+SH-N4 built on ai-g732 and passed Titan 2 synthetic foreground QA after runner R2, but owner reported missing/obscured Graph/Text and duplicated daily controls. No N4 publication. Owner directed consolidation into SH-N5 on the same merged PR #4 base. SH-N5 is the final standalone candidate; SH-N6 will be a separately approved integration into SableOS-native after owner live acceptance and green CI.
+
+SH-N5-R2 includes compact Graph/Text, graph-first display, missing-day overview plots, and elimination of daily day selectors. The owner's live-reboot observation remains unresolved; final standalone publication and SH-N6 OS integration remain on HOLD.

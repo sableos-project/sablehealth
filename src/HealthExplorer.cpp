@@ -53,18 +53,31 @@ int HealthModel::rangeMetricIndex() const {
 void HealthModel::changeRange(GoogleHealth::HistoryQuery query) {
     if (!GoogleHealth::History::valid(query) || query == m_query) return;
     m_query = query;
-    if (needsRange()) {
-        ++m_generation;
-        m_cancel->store(true);
-        m_summary.range = {};
-        m_readQueued = false;
-        notifyData();
-        emit sessionChanged();
-        requestRead();
-    } else {
+    if (needsRange()) invalidateRange();
+    else {
         notifyData();
         emit sessionChanged();
     }
+}
+
+void HealthModel::invalidateRange() {
+    ++m_generation;
+    m_cancel->store(true);
+    m_summary.range = {};
+    m_readQueued = false;
+    notifyData();
+    emit sessionChanged();
+    requestRead();
+}
+
+QDate HealthModel::rangeEnd() const { return QDate::currentDate().addDays(-m_rangeDayOffset); }
+QString HealthModel::rangeEndDate() const { return rangeEnd().toString(Qt::ISODate); }
+
+void HealthModel::setRangeDayOffset(int offset) {
+    if (!sh_day_valid(offset) || offset == m_rangeDayOffset) return;
+    m_rangeDayOffset = offset;
+    if (m_query.enabled) invalidateRange();
+    else emit sessionChanged();
 }
 
 void HealthModel::openHistory() { auto query = m_query; query.enabled = true; changeRange(query); }
@@ -99,7 +112,7 @@ QVariant plotted(int id, const GoogleHealth::Metric &metric) {
 
 QVariantList HealthModel::rangeRows() const {
     QList<GoogleHealth::HistoryPoint> points;
-    if (!sessionActive() || !m_query.enabled || !(m_summary.range.query == m_query)) return {};
+    if (!sessionActive() || !m_query.enabled || !(m_summary.range.query == m_query) || m_summary.range.end != rangeEnd()) return {};
     points = m_summary.range.points;
     QVariantList result;
     for (const auto &point : points) {
@@ -116,7 +129,7 @@ QString HealthModel::rangeStatus() const {
     if (!sessionActive() && !connected()) return QStringLiteral("Connect Google Health to read history");
     if (m_reading) return QStringLiteral("Refreshing history · %1 days").arg(m_query.days);
     const auto &range = m_summary.range;
-    if (range.query == m_query && range.issue != GoogleHealth::Issue::None)
+    if (range.query == m_query && range.end == rangeEnd() && range.issue != GoogleHealth::Issue::None)
         return (range.stale ? QStringLiteral("Previous sync · ") : QString{})
             + GoogleHealth::issueText({GoogleHealth::Status::Held, -1, false, range.issue, range.httpStatus});
     const auto rows = rangeRows();
@@ -126,4 +139,55 @@ QString HealthModel::rangeStatus() const {
     return QStringLiteral("%1 days · %2 numeric readings · %3 gaps%4").arg(m_query.days).arg(plotted)
         .arg(rows.size() - plotted).arg(range.partial ? QStringLiteral(" · Some records could not be read") : QString{})
         + (range.temperatureDateFiltered ? QStringLiteral(" · Other-date temperature records excluded") : QString{});
+}
+
+namespace {
+qint64 analyticsValue(const GoogleHealth::Metric &metric, bool current) {
+    using GoogleHealth::Status;
+    if (current) return -4;
+    if (metric.stale || metric.estimated) return -5;
+    switch (metric.status) {
+    case Status::Missing: return -1;
+    case Status::Held: return metric.issue == GoogleHealth::Issue::MultipleDailyRecords ? -3 : -2;
+    case Status::Denied: return -2;
+    case Status::Multiple: return -3;
+    case Status::Available: return metric.value >= 0 ? metric.value : -6;
+    }
+    return -6;
+}
+}
+
+QVariantMap HealthModel::rangeAnalytics() const {
+    const auto &range = m_summary.range;
+    if (!sessionActive() || !m_query.enabled || !(range.query == m_query)
+        || range.end != rangeEnd() || range.stale || range.issue != GoogleHealth::Issue::None
+        || range.points.size() != m_query.days || !GoogleHealth::History::valid(m_query)) return {};
+    ShRangeInput input{};
+    input.days = m_query.days;
+    input.metric = m_query.metric;
+    const auto today = QDate::currentDate();
+    const auto utcToday = QDateTime::currentDateTimeUtc().date();
+    for (int i = 0; i < input.days; ++i) {
+        const auto &point = range.points.at(i);
+        if (point.day != range.end.addDays(i + 1 - input.days)) return {};
+        const bool current = point.day >= today || (input.metric == 12 && point.day >= utcToday);
+        input.values[i] = analyticsValue(point.metric, current);
+    }
+    const auto stats = sh_observed_stats(input);
+    if (!stats.state) return {};
+    const QString caption = stats.state == 3 ? QStringLiteral("Summary withheld · common device and measurement method not verified.")
+        : stats.state == 1 ? QStringLiteral("Need at least two observed, completed days.")
+        : QStringLiteral("Mean of observed days only · rounded to display units.");
+    QVariantMap result{{"caption", caption},
+        {"coverage", QStringLiteral("%1/%2 observed · %3 missing · %4 held · %5 ambiguous · %6 current · %7 stale/estimated")
+            .arg(stats.observed).arg(input.days).arg(stats.missing).arg(stats.held).arg(stats.ambiguous)
+            .arg(stats.current).arg(stats.uncertain)},
+        {"source", QStringLiteral("Google Health · combined daily records · not device-specific")},
+        {"state", stats.state}};
+    if (stats.state == 2) {
+        result["mean"] = HealthFormat::value(input.metric, stats.mean);
+        result["minimum"] = HealthFormat::value(input.metric, stats.minimum);
+        result["maximum"] = HealthFormat::value(input.metric, stats.maximum);
+    }
+    return result;
 }

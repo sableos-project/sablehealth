@@ -11,10 +11,43 @@ Item {
     property string page: "Dashboard"
     property string returnPage: "Dashboard"
     readonly property bool dataPage: primaryPages.indexOf(page) >= 0 || page === "History"
-    readonly property bool refreshAvailable: dataPage && HealthModel.connected && !HealthModel.busy
+    readonly property bool refreshAvailable: dataPage && HealthModel.readEnabled && HealthModel.connected && !HealthModel.busy
     property bool refreshArmed: false
     property bool startedAtTop: false
-    property bool trendsGraph: true
+    property bool moveGraph: true
+    property bool vitalsGraph: true
+    readonly property bool rangePage: page === "Trends" || page === "History"
+    readonly property bool dailyPage: dataPage && !rangePage
+    readonly property string modePrefix: page === "Sleep" ? "sleep" : rangePage ? "history"
+        : page === "Dashboard" ? "dashboard" : page === "Move" ? "move" : "vitals"
+    readonly property int dashboardMode: {
+        const slots = HealthModel.dashboardSlots
+        const styles = HealthModel.dashboardStyles
+        let mode = -1
+        for (let i = 0; i < slots.length; ++i) {
+            if (!HealthModel.visualSupported(slots[i])) continue
+            if (mode === -1) mode = styles[i]
+            else if (mode !== styles[i]) return 2
+        }
+        return mode
+    }
+    readonly property int displayMode: page === "Dashboard" ? dashboardMode
+        : page === "Sleep" ? (sleepView.graphMode ? 1 : 0)
+        : page === "Move" ? (moveGraph ? 1 : 0)
+        : page === "Vitals" ? (vitalsGraph ? 1 : 0) : (historyView.graphMode ? 1 : 0)
+    function chooseDisplayMode(graph) {
+        if (page === "Dashboard") {
+            const slots = HealthModel.dashboardSlots
+            const styles = []
+            for (let i = 0; i < slots.length; ++i)
+                styles.push(HealthModel.visualSupported(slots[i]) && graph ? 1 : 0)
+            HealthModel.saveLayout(slots, styles)
+        } else if (page === "Sleep") sleepView.graphMode = graph
+        else if (page === "Move") moveGraph = graph
+        else if (page === "Vitals") vitalsGraph = graph
+        else if (rangePage) historyView.graphMode = graph
+        scroll.contentY = 0
+    }
     function refreshView() {
         if (!refreshAvailable) return false
         HealthModel.refresh()
@@ -50,8 +83,13 @@ Item {
             draftStyles = [styles[0], styles[1], styles[2], styles[3]]
             selectionMessage = ""
         }
-        if (page === "History" && name !== "History") HealthModel.closeHistory()
-        if (name === "History") HealthModel.openHistory()
+        const nextRange = name === "Trends" || name === "History"
+        if (rangePage && !nextRange) HealthModel.closeHistory()
+        if (name === "Trends" && HealthModel.rangeDayOffset !== 0) {
+            HealthModel.closeHistory()
+            HealthModel.rangeDayOffset = 0
+        }
+        if (nextRange) HealthModel.openHistory()
         page = name
         scroll.contentY = 0
     }
@@ -142,7 +180,7 @@ Item {
     }
 
     function connectAccount() {
-        if (HealthModel.remembered) HealthModel.reconnect()
+        if (HealthModel.stagedLive || HealthModel.remembered) HealthModel.reconnect()
         else if (HealthModel.clientAvailable) HealthModel.connectGooglePath(HealthModel.defaultGoogleClientPath)
         else openGoogleClient()
     }
@@ -243,42 +281,17 @@ Item {
             anchors.top: header.bottom
             anchors.topMargin: 7
             width: frame.width
-            text: HealthModel.sessionStatus
+            text: root.rangePage ? HealthModel.rangeStatus : HealthModel.sessionStatus
             color: root.secondaryColor
             font.bold: root.page === "Sources"
             wrapMode: Text.WordWrap
             Accessible.description: text
         }
 
-        Row {
-            id: dayToolbar
-            objectName: "dayToolbar"
-            anchors.top: status.bottom
-            anchors.topMargin: 7
-            width: frame.width
-            height: visible ? 48 : 0
-            visible: root.primaryPages.indexOf(root.page) >= 0
-            spacing: 6
-            Repeater {
-                model: [qsTr("Today"), qsTr("Yesterday")]
-                ActionButton {
-                    required property string modelData
-                    required property int index
-                    objectName: "quickDay" + index
-                    width: Math.max(48, (dayToolbar.width - dayToolbar.spacing) / 2)
-                    text: modelData
-                    ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
-                    selected: HealthModel.recordDayOffset === index
-                    onClicked: HealthModel.recordDayOffset = index
-                }
-            }
-
-        }
-
         Flickable {
             id: scroll
             objectName: "pageScroll"
-            anchors.top: dayToolbar.bottom
+            anchors.top: status.bottom
             anchors.topMargin: 7
             anchors.bottom: navigation.top
             anchors.bottomMargin: 7
@@ -309,20 +322,68 @@ Item {
                 width: scroll.width
                 spacing: 8
 
-                Label {
-                    id: heading
+                Row {
+                    id: pageHeading
                     width: pageBody.width
-                    text: root.primaryPages.indexOf(root.page) >= 0 ? root.page + " · " + HealthModel.recordDate : root.page
-                    font.pixelSize: 19
-                    font.bold: true
-                    color: root.inkColor
+                    spacing: 6
+                    Label {
+                        id: heading
+                        width: Math.max(1, pageHeading.width - (presentation.visible ? presentation.width + pageHeading.spacing : 0))
+                        height: Math.max(implicitHeight, presentation.visible ? presentation.height : 0)
+                        verticalAlignment: Text.AlignVCenter
+                        text: root.page
+                        font.pixelSize: 19
+                        font.bold: true
+                        color: root.inkColor
+                        wrapMode: Text.Wrap
+                    }
+                    Row {
+                        id: presentation
+                        objectName: "presentationToolbar"
+                        visible: root.dataPage
+                        spacing: 3
+                        width: implicitWidth
+                        ActionButton {
+                            objectName: root.modePrefix + "GraphMode"
+                            text: qsTr("Graph")
+                            width: Math.max(58, implicitWidth)
+                            topInset: 5; bottomInset: 5
+                            padding: 5
+                            enabled: root.page !== "Dashboard" || root.dashboardMode >= 0
+                            selectionControl: true
+                            selected: root.displayMode === 1
+                            ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                            onClicked: root.chooseDisplayMode(true)
+                        }
+                        ActionButton {
+                            objectName: root.modePrefix + "TextMode"
+                            text: qsTr("Text")
+                            width: Math.max(58, implicitWidth)
+                            topInset: 5; bottomInset: 5
+                            padding: 5
+                            enabled: root.page !== "Dashboard" || root.dashboardMode >= 0
+                            selectionControl: true
+                            selected: root.displayMode === 0
+                            ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                            onClicked: root.chooseDisplayMode(false)
+                        }
+                    }
+                }
+                Label {
+                    visible: root.page === "Dashboard" && (HealthModel.preferencesStatus.length > 0 || root.dashboardMode === -1 || root.dashboardMode === 2)
+                    width: pageBody.width
+                    text: HealthModel.preferencesStatus.length > 0 ? HealthModel.preferencesStatus
+                        : root.dashboardMode === -1 ? qsTr("No graph-capable widget selected") : qsTr("Mixed widget styles")
+                    color: root.secondaryColor
+                    wrapMode: Text.Wrap
                 }
 
                 Label {
                     objectName: "refreshHint"
-                    visible: root.dataPage
+                    visible: root.dataPage && (HealthModel.busy || root.refreshArmed || !HealthModel.readEnabled || !HealthModel.sessionActive)
                     width: pageBody.width
                     text: HealthModel.busy ? qsTr("Refreshing…") : root.refreshArmed ? qsTr("Release to refresh")
+                        : !HealthModel.readEnabled ? qsTr("Diagnostic · Continue in Sources")
                         : !HealthModel.connected ? qsTr("Connect in Sources") : qsTr("Pull down to refresh · R")
                     color: root.secondaryColor
                     wrapMode: Text.Wrap
@@ -380,16 +441,11 @@ Item {
                     }
                 }
 
-                ActionButton {
-                    objectName: "exploreHistoryButton"
-                    visible: root.page === "Trends"
-                    text: qsTr("Explore history")
-                    ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
-                    onClicked: root.openPage("History")
-                }
                 HistoryScreen {
                     id: historyView
-                    visible: root.page === "History"
+                    visible: root.rangePage
+                    allowEarlierDates: root.page === "History"
+                    onExploreEarlier: root.openPage("History")
                     width: pageBody.width
                     ink: root.inkColor; secondary: root.secondaryColor
                     surface: root.surfaceColor; accent: root.accentColor
@@ -398,7 +454,7 @@ Item {
                     objectName: "methodsText"
                     visible: root.page === "Methods"
                     width: pageBody.width
-                    text: qsTr("Google Health is the only source. Daily totals may combine sources; individual record origins are provider-reported.\n\nSleep uses the wake date. Stage charts use reported start/end instants; labels use provider local time. Gaps are not inferred; totals alone are not a timeline. Separate sleep records are never added together.\n\nSteps, distance (US miles), and heart readings retain the provider’s daily metrics. Skin temperature is night minus provider baseline, not body temperature. Missing readings stay missing; previous retained readings are marked. Health records are not cached offline.")
+                    text: qsTr("Google Health is the only source. Daily totals may combine sources; individual record origins are provider-reported.\n\nSleep uses the wake date. Stage charts use reported start/end instants; labels use provider local time. Gaps are not inferred; totals alone are not a timeline. Separate sleep records are never added together.\n\nSteps, distance (US miles), and heart readings retain the provider’s daily metrics. Skin temperature is night minus provider baseline, not body temperature. Missing readings stay missing; previous retained readings are marked. Health records are not cached offline.\n\nObserved-day summaries use at least two completed days for steps, sleep duration, active minutes, distance and exercise count. Current, stale, estimated, missing, ambiguous and failed days are excluded. Vitals and energy summaries are withheld without compatible measurement methods. Daily records may combine sources; these are descriptions, not personal baselines. Sleep stage coverage uses elapsed session time; reported asleep/session requires fully classified chronology and is not in-bed efficiency.")
                     wrapMode: Text.Wrap
                     color: root.inkColor
                 }
@@ -406,28 +462,31 @@ Item {
                     objectName: "helpText"
                     visible: root.page === "Help"
                     width: pageBody.width
-                    text: qsTr("Connect Google Health in Sources. Pull down or press R on a data screen to refresh; Sync now is also available in Sources. History is in Trends → Explore history.\n\nUse Tab or arrow navigation to move focus, and Enter/Space to activate a control. Back closes a dropdown first, then returns to the previous screen.\n\nYour Google connection is kept in the system keyring. Approve once, then reopen the app to refresh your live records automatically. Google can require a new approval after access expires or is revoked. Disconnect forgets this connection. Health records are not saved offline.\n\nMissing readings stay missing. Google-reported platform names do not independently identify a wearable. Sable Health is a wellness viewer, not medical advice.")
+                    text: qsTr("Connect Google Health in Sources. Pull down or press R on a data screen to refresh; Sync now is also available in Sources. Daily screens show the current day; use Trends for 7, 30 or 90 days and Explore earlier dates for older records.\n\nUse Tab or arrow navigation to move focus, and Enter/Space to activate a control. Back closes a dropdown first, then returns to the previous screen.\n\nYour Google connection is kept in the system keyring. Approve once, then reopen the app to refresh your live records automatically. Google can require a new approval after access expires or is revoked. Disconnect forgets this connection. Health records are not saved offline.\n\nMissing readings stay missing. Google-reported platform names do not independently identify a wearable. Sable Health is a wellness viewer, not medical advice.")
                     wrapMode: Text.Wrap
                     color: root.inkColor
                 }
-                Flow {
-                    id: details
-                    objectName: "detailCards"
-                    visible: root.detailIds.length > 0 && (root.page !== "Sleep" || sleepView.session === -1)
-                    width: pageBody.width
-                    readonly property bool twoColumns: width >= 320 && heading.font.pixelSize <= 20
-                    spacing: 8
-                    Repeater {
-                        model: root.detailIds
-                        delegate: MetricCard {
-                            required property var modelData
-                            metricId: modelData
-                            showGraph: root.page !== "Sleep"
-                            ink: root.inkColor
-                            secondary: root.secondaryColor
-                            surface: root.surfaceColor
-                            accent: root.accentColor
-                            width: details.twoColumns ? Math.floor((details.width - details.spacing) / 2) : details.width
+                Component {
+                    id: detailMetrics
+                    Flow {
+                        id: details
+                        objectName: "detailCards"
+                        width: pageBody.width
+                        readonly property bool twoColumns: width >= 320 && heading.font.pixelSize <= 20
+                        spacing: 8
+                        Repeater {
+                            model: root.detailIds
+                            delegate: MetricCard {
+                                required property var modelData
+                                metricId: modelData
+                                showGraph: root.page === "Sleep" ? sleepView.graphMode && !sleepView.periods.length
+                                    : root.page === "Move" ? root.moveGraph : root.page === "Vitals" && root.vitalsGraph
+                                ink: root.inkColor
+                                secondary: root.secondaryColor
+                                surface: root.surfaceColor
+                                accent: root.accentColor
+                                width: details.twoColumns ? Math.floor((details.width - details.spacing) / 2) : details.width
+                            }
                         }
                     }
                 }
@@ -436,34 +495,15 @@ Item {
                     id: sleepView
                     visible: root.page === "Sleep"
                     width: pageBody.width
+                    summaryComponent: detailMetrics
                     ink: root.inkColor; secondary: root.secondaryColor
                     surface: root.surfaceColor; accent: root.accentColor
                 }
-                Row {
-                    id: trendMode
-                    visible: root.page === "Trends"
-                    width: pageBody.width
-                    spacing: 6
-                    ActionButton {
-                        text: qsTr("Graph")
-                        width: (trendMode.width - trendMode.spacing) / 2
-                        selected: root.trendsGraph
-                        ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
-                        onClicked: root.trendsGraph = true
-                    }
-                    ActionButton {
-                        text: qsTr("Text")
-                        width: (trendMode.width - trendMode.spacing) / 2
-                        selected: !root.trendsGraph
-                        ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
-                        onClicked: root.trendsGraph = false
-                    }
-                }
                 HistoryChart {
                     objectName: "stepsHistory"
-                    visible: root.page === "Move" || root.page === "Trends"
+                    visible: root.page === "Move"
                     series: 0
-                    showGraph: root.page !== "Trends" || root.trendsGraph
+                    showGraph: root.moveGraph
                     accent: root.accentColor
                     surface: root.surfaceColor
                     ink: root.inkColor
@@ -473,14 +513,21 @@ Item {
 
                 HistoryChart {
                     objectName: "restingHistory"
-                    visible: root.page === "Vitals" || root.page === "Trends"
+                    visible: root.page === "Vitals"
                     series: 1
-                    showGraph: root.page !== "Trends" || root.trendsGraph
+                    showGraph: root.vitalsGraph
                     accent: root.accentColor
                     surface: root.surfaceColor
                     ink: root.inkColor
                     secondary: root.secondaryColor
                     width: pageBody.width
+                }
+
+                Loader {
+                    active: root.page === "Move" || root.page === "Vitals"
+                    visible: active
+                    width: pageBody.width
+                    sourceComponent: detailMetrics
                 }
 
                 Rectangle {
@@ -508,7 +555,8 @@ Item {
                         }
                         Label {
                             width: sourceColumn.width
-                            text: qsTr("Connection is remembered in the system keyring; records refresh when you reopen the app.")
+                            text: HealthModel.stagedLive ? qsTr("Diagnostic mode: restore the saved account, then start sync explicitly. No automatic read before approval.")
+                                : qsTr("Connection is remembered in the system keyring; records refresh when you reopen the app.")
                             color: root.secondaryColor
                             wrapMode: Text.WordWrap
                         }
@@ -522,7 +570,8 @@ Item {
                             id: connectGoogleButton
                             objectName: "connectGoogleButton"
                             visible: !HealthModel.connected && !googleClient.visible
-                            text: HealthModel.busy ? qsTr("Connecting…") : HealthModel.remembered ? qsTr("Retry connection") : qsTr("Connect Google Health")
+                            text: HealthModel.busy ? qsTr("Connecting…") : HealthModel.stagedLive ? qsTr("Restore saved account")
+                                : HealthModel.remembered ? qsTr("Retry connection") : qsTr("Connect Google Health")
                             enabled: !HealthModel.busy
                             ink: root.inkColor
                             surface: root.surfaceColor
@@ -589,15 +638,18 @@ Item {
                             visible: HealthModel.connected
                             objectName: "syncNowButton"
                             width: Math.min(sourceColumn.width, 160)
-                            text: HealthModel.busy ? qsTr("Syncing…") : qsTr("Sync now")
+                            text: HealthModel.busy ? qsTr("Syncing…") : !HealthModel.readEnabled ? qsTr("Start sync") : qsTr("Sync now")
                             enabled: !HealthModel.busy
                             ink: root.inkColor
                             surface: root.surfaceColor
                             accent: root.accentColor
-                            onClicked: HealthModel.refresh()
+                            onClicked: {
+                                if (HealthModel.readEnabled) HealthModel.refresh()
+                                else HealthModel.startStagedSync()
+                            }
                         }
                         ActionButton {
-                            visible: HealthModel.connected || HealthModel.remembered || HealthModel.sessionActive || HealthModel.busy
+                            visible: !HealthModel.stagedLive && (HealthModel.connected || HealthModel.remembered || HealthModel.sessionActive || HealthModel.busy)
                             objectName: "disconnectButton"
                             width: Math.min(sourceColumn.width, 160)
                             text: qsTr("Disconnect")
@@ -896,7 +948,7 @@ Item {
             id: navigation
             anchors.bottom: parent.bottom
             width: frame.width
-            height: 48
+            height: navRow.implicitHeight
             contentWidth: navRow.width
             contentHeight: height
             clip: true
