@@ -93,6 +93,33 @@ private slots:
         if (mode == "network") { QVERIFY(account.remembered()); QVERIFY(!store->snapshot().isEmpty()); }
     }
 
+    void invalidRestoredJsonNeverReachesNetwork_data() {
+        QTest::addColumn<QString>("field");
+        QTest::addColumn<QJsonValue>("invalid");
+        QTest::newRow("schema") << QStringLiteral("schema") << QJsonValue(2);
+        QTest::newRow("scope") << QStringLiteral("scope") << QJsonValue(QStringLiteral("writeonly"));
+        QTest::newRow("client") << QStringLiteral("client_id") << QJsonValue(QStringLiteral("invalid-client"));
+        QTest::newRow("token") << QStringLiteral("refresh_token") << QJsonValue(QStringLiteral("invalid\n"));
+        QTest::newRow("secret-type") << QStringLiteral("client_secret") << QJsonValue(1);
+        QTest::newRow("extra-field") << QStringLiteral("unexpected") << QJsonValue(true);
+    }
+
+    void invalidRestoredJsonNeverReachesNetwork() {
+        QFETCH(QString, field); QFETCH(QJsonValue, invalid);
+        auto store = std::make_shared<MemoryStore>();
+        QJsonObject record{{"schema", 1}, {"client_id", "synthetic.apps.googleusercontent.com"},
+            {"client_secret", ""}, {"refresh_token", "synthetic.refresh"}, {"scope", NativeAccount::scopes().join(' ')}};
+        record[field] = invalid;
+        QCOMPARE(store->save(QJsonDocument(record).toJson()).status, CredentialStore::Status::Ready);
+        Manager manager; int browsers = 0;
+        TestAccount account(&manager, [&](const QUrl &) { ++browsers; return false; }, store);
+        QSignalSpy authorized(&account, &NativeAccount::authorized);
+        account.restore(); QTRY_VERIFY(!account.pending());
+        QVERIFY(!account.connected()); QCOMPARE(authorized.count(), 0);
+        QCOMPARE(manager.calls, 0); QCOMPARE(manager.identityCalls, 0); QCOMPARE(browsers, 0);
+        QTRY_VERIFY(store->snapshot().isEmpty());
+    }
+
     void policyAndFailures() {
         QCOMPARE(NativeAccount::challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
                  QByteArray("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"));

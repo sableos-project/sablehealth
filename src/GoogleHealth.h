@@ -18,8 +18,17 @@ namespace GoogleHealth {
 enum class Status { Missing, Available, Held, Denied, Multiple };
 enum class Issue {
     None, Timeout, TimeLimit, Cancelled, Network, Http, InvalidResponse, Incomplete,
-    MultipleDailyRecords, WrongRecordDate, BaselineUnavailable, TemperatureFields, TemperatureDifference
+    MultipleDailyRecords, WrongRecordDate, BaselineUnavailable, TemperatureFields, TemperatureDifference,
+    InvalidRecordDate, NoMatchingRecordDate
 };
+// Fixed, non-value validation checkpoints. No response text or resource IDs.
+enum class Check {
+    None, BodyLimit, JsonObject, RecordArray, PageToken, PageLimit,
+    WindowCount, WindowBoundary, PayloadObject, NumericValue,
+    ActivityLevels, SessionTime, SessionDay, MultiplePrimarySleep,
+    RecordDate, RowObject, ConflictingResource, SleepInterval, SleepSummary
+};
+struct Failure { Issue issue = Issue::None; int httpStatus = 0; Check check = Check::None; };
 struct Metric {
     Status status = Status::Missing;
     qint64 value = -1;
@@ -32,10 +41,23 @@ struct Metric {
     int recordCount = 0;
     int missingBaselines = 0;
     QString origin; // Only an exact record-name/content match may attribute this value.
+    Check check = Check::None;
+    bool temperatureDateFiltered = false;
 };
 enum class SourceState { NotRead, Complete, Partial, Denied };
 struct OriginGroup { QString label; QSet<int> categories; int records = 0; };
-struct SleepRecord { QString origin; QString schedule; qint64 minutes = -1; bool selected = false; };
+// Physical elapsed time determines graph geometry; provider civil time labels the periods.
+struct SleepPeriod { QString type; qint64 offset = 0; qint64 duration = 0; QString start; QString end; };
+struct SleepTimeline {
+    qint64 duration = 0; // milliseconds
+    QString start;
+    QString end;
+    QList<SleepPeriod> periods;
+};
+struct SleepRecord {
+    QString origin; QString schedule; qint64 minutes = -1; bool selected = false;
+    SleepTimeline timeline;
+};
 struct HistoryQuery { int metric = 0; int days = 7; bool enabled = false; };
 inline bool operator==(const HistoryQuery &a, const HistoryQuery &b) {
     return a.metric == b.metric && a.days == b.days && a.enabled == b.enabled;
@@ -49,6 +71,7 @@ struct HistoryRange {
     int httpStatus = 0;
     bool partial = false;
     bool stale = false;
+    bool temperatureDateFiltered = false;
 };
 struct Summary {
     QDate date;
@@ -71,6 +94,13 @@ struct Summary {
     int omittedSleepRecords = 0;
     HistoryRange range;
     QMap<QString, qint64> stageTotals;
+    SleepTimeline primaryTimeline;
+    bool provisional = false; // Daily snapshot published while secondary reads continue.
+    int sourceExpected = 0;
+    Issue sourceIssue = Issue::None;
+    int sourceHttpStatus = 0;
+    QMap<int, Failure> sourceFailures; // Fixed diagnostic status only.
+    bool sourceTemperatureDateFiltered = false;
 };
 struct Request {
     QUrl url;
@@ -80,8 +110,15 @@ struct Response {
     int status = 0;
     QByteArray body;
     Issue issue = Issue::None;
+    Check check = Check::None;
 };
-struct ReadLimits { int requestMs = 8000; int totalMs = 45000; };
+struct ReadLimits {
+    static constexpr int MaxRequestMs = 12000;
+    static constexpr int MaxTotalMs = 150000;
+    int requestMs = MaxRequestMs;
+    int totalMs = MaxTotalMs;
+};
+using Progress = std::function<void(const Summary &)>;
 using Fetch = std::function<Response(const Request &)>;
 Request request(int id, QDate date);
 Metric parse(int id, QDate date, const Response &response);
@@ -90,11 +127,14 @@ Summary fetchSession(QDate date, const QByteArray &token);
 Summary fetchSession(QDate date, const QByteArray &token, const std::function<bool()> &cancelled);
 Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager, const std::function<bool()> &cancelled = {});
 Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager,
-                     const std::function<bool()> &cancelled, ReadLimits limits, HistoryQuery query = {});
-Summary fetchSession(QDate date, const QByteArray &token, const std::function<bool()> &cancelled, HistoryQuery query);
+                     const std::function<bool()> &cancelled, ReadLimits limits, HistoryQuery query = {}, const Progress &progress = {});
+Summary fetchSession(QDate date, const QByteArray &token, const std::function<bool()> &cancelled, HistoryQuery query, const Progress &progress = {});
 QString issueText(const Metric &metric);
+QString checkText(Check check);
 bool hasReadings(const Metric &metric);
 bool validToken(const QByteArray &token);
 Response collectPages(Request plan, const Fetch &fetch, const char *key);
+SleepTimeline parseSleepTimeline(const QJsonObject &sleep);
+QDate providerRecordDate(const QJsonValue &value);
 QDateTime providerSessionTime(const QJsonObject &interval, const QString &edge);
 }

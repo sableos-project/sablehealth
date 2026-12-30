@@ -13,7 +13,7 @@ Rectangle {
     required property color secondary
     required property color accent
     property bool showGraph: true
-    readonly property var metric: HealthModel.metric(metricId, HealthModel.sessionActive)
+    readonly property var metric: HealthModel.metricRows[metricId] || HealthModel.metric(metricId, false)
     radius: 12
     color: surface
     implicitHeight: column.implicitHeight + 20
@@ -54,35 +54,54 @@ Rectangle {
             width: column.width
         }
         Canvas {
-            id: stepSparkline
-            objectName: "stepsSparkline"
-            visible: card.showGraph && card.metricId === 0 && points.length === 7
-            readonly property var points: HealthModel.sessionActive ? HealthModel.history(0) : []
-            width: column.width; height: visible ? 44 : 0
-            Accessible.name: qsTr("Steps over seven days, oldest to newest")
-            onPointsChanged: requestPaint()
+            id: goalRing
+            objectName: "stepsGoalRing"
+            readonly property real progress: card.visible && card.showGraph && card.metricId === 0 ? HealthModel.stepGoalProgress : -1
+            visible: card.showGraph && card.metricId === 0 && progress >= 0
+            width: column.width; height: 42
+            Accessible.role: Accessible.Graphic
+            Accessible.name: qsTr("Daily step goal progress")
+            onVisibleChanged: { if (visible) requestPaint() }
+            onProgressChanged: requestPaint()
             onWidthChanged: requestPaint()
+            Connections { target: card; function onAccentChanged() { goalRing.requestPaint() } }
             onPaint: {
-                const ctx = getContext("2d"); ctx.clearRect(0, 0, width, height)
-                if (points.length !== 7) return
-                const maximum = Math.max(1, Math.max.apply(null, points))
-                ctx.fillStyle = card.accent
-                for (let i = 0; i < 7; ++i) {
-                    const h = points[i] / maximum * (height - 3)
-                    ctx.fillRect((i + 0.15) * width / 7, height - h, width / 10, h)
+                if (!visible || width <= 0 || height <= 0) return
+                const c = getContext("2d"); c.clearRect(0, 0, width, height)
+                if (progress < 0) return
+                const r = Math.max(1, Math.min(width, height) / 2 - 4)
+                c.lineWidth = 5
+                c.strokeStyle = card.secondary; c.beginPath(); c.arc(width / 2, height / 2, r, 0, 2 * Math.PI); c.stroke()
+                if (progress > 0) {
+                    c.strokeStyle = card.accent; c.beginPath()
+                    c.arc(width / 2, height / 2, r, -Math.PI / 2, (Math.min(1, progress) * 2 - 0.5) * Math.PI)
+                    c.stroke()
                 }
             }
-            Connections { target: card; function onAccentChanged() { stepSparkline.requestPaint() } }
+        }
+        Label {
+            visible: goalRing.visible
+            width: column.width
+            text: qsTr("%1% · %2 goal").arg(Math.round(goalRing.progress * 100)).arg(HealthModel.stepGoal)
+            color: card.secondary; wrapMode: Text.Wrap
+        }
+        SleepGraph {
+            id: chronology
+            visible: card.showGraph && card.metricId === 3 && periods.length > 0
+            width: column.width
+            compact: true
+            timeline: card.visible && card.showGraph && card.metricId === 3 ? HealthModel.primarySleepTimeline : ({})
+            ink: card.ink; secondary: card.secondary; accent: card.accent; surface: card.surface
         }
         Row {
             id: sleepStrip
-            visible: card.showGraph && card.metric.graph === 2
+            visible: card.showGraph && card.metric.graph === 2 && chronology.periods.length === 0
             width: column.width
             height: 20
             spacing: 2
             Repeater {
                 id: segments
-                model: HealthModel.sleepSegments()
+                model: sleepStrip.visible ? HealthModel.stageSegments : []
                 delegate: Rectangle {
                     required property var modelData
                     width: Math.max(0, (sleepStrip.width - Math.max(0, segments.count - 1) * sleepStrip.spacing) * modelData.duration / modelData.total)
@@ -94,7 +113,7 @@ Rectangle {
             }
         }
         Label {
-            visible: card.showGraph && card.metric.graph === 2
+            visible: card.showGraph && card.metric.graph === 2 && chronology.periods.length === 0
             text: qsTr("Reported stage totals · not a timeline")
             color: card.secondary
             wrapMode: Text.WordWrap

@@ -27,7 +27,8 @@ QString path() {
 }
 
 bool valid(const State &state) {
-    if (!QStringList{"System", "Light", "Dark"}.contains(state.appearance) || state.widgets.size() != 4 || state.styles.size() != 4)
+    if (!QList<int>{0, 2000, 4000, 6000, 8000, 10000, 12000, 15000}.contains(state.stepGoal)
+        || !QStringList{"System", "Light", "Dark"}.contains(state.appearance) || state.widgets.size() != 4 || state.styles.size() != 4)
         return false;
     int ids[4]{};
     for (int i = 0; i < 4; ++i) {
@@ -53,9 +54,13 @@ Result load(const QString &file) {
     const auto doc = QJsonDocument::fromJson(bytes);
     if (!doc.isObject()) return invalid();
     const auto object = doc.object();
-    if (object.size() != 4 || object.value("schema") != 1 || !object.value("appearance").isString()
+    const bool legacy = object.value("schema") == 1 && object.size() == 4;
+    const bool current = object.value("schema") == 2 && object.size() == 5 && object.value("stepGoal").isDouble()
+        && object.value("stepGoal").toDouble() == object.value("stepGoal").toInt(-1);
+    if ((!legacy && !current) || !object.value("appearance").isString()
         || !object.value("widgets").isArray() || !object.value("styles").isArray()) return invalid();
     State state; state.appearance = object.value("appearance").toString();
+    if (current) state.stepGoal = object.value("stepGoal").toInt(-1);
     state.widgets = object.value("widgets").toArray().toVariantList();
     state.styles = object.value("styles").toArray().toVariantList();
     return valid(state) ? Result{state, {}} : invalid();
@@ -70,7 +75,7 @@ bool save(const QString &file, const State &state) {
     QSaveFile output(file);
     output.setDirectWriteFallback(false);
     if (!output.open(QIODevice::WriteOnly) || !output.setPermissions(PrivateFile)) return false;
-    const auto bytes = QJsonDocument(QJsonObject{{"schema", 1}, {"appearance", state.appearance},
+    const auto bytes = QJsonDocument(QJsonObject{{"schema", 2}, {"appearance", state.appearance}, {"stepGoal", state.stepGoal},
         {"widgets", QJsonArray::fromVariantList(state.widgets)}, {"styles", QJsonArray::fromVariantList(state.styles)}}).toJson(QJsonDocument::Compact);
     return output.write(bytes) == bytes.size() && output.commit();
 }

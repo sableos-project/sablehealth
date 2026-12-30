@@ -16,6 +16,7 @@ Column {
         metricPicker.popup.close()
         return true
     }
+    property bool graphMode: true
     spacing: 8
     ComboBox {
         id: metricPicker
@@ -95,19 +96,60 @@ Column {
         wrapMode: Text.Wrap
         color: screen.secondary
     }
-    RangeChart {
+    Row {
+        id: displayMode
         width: screen.width
-        rows: HealthModel.rangeRows
+        spacing: 6
+        ActionButton {
+            objectName: "historyGraphMode"
+            text: qsTr("Graph")
+            width: (displayMode.width - displayMode.spacing) / 2
+            selected: screen.graphMode
+            ink: screen.ink; surface: screen.surface; accent: screen.accent
+            onClicked: screen.graphMode = true
+        }
+        ActionButton {
+            objectName: "historyTextMode"
+            text: qsTr("Text")
+            width: (displayMode.width - displayMode.spacing) / 2
+            selected: !screen.graphMode
+            ink: screen.ink; surface: screen.surface; accent: screen.accent
+            onClicked: screen.graphMode = false
+        }
+    }
+    RangeChart {
+        visible: screen.graphMode
+        width: screen.width
+        rows: screen.visible && screen.graphMode ? HealthModel.rangeRows : []
         plotType: HealthModel.rangePlot
         unit: HealthModel.rangeUnit
         ink: screen.ink; secondary: screen.secondary; surface: screen.surface; accent: screen.accent
     }
-    ActionButton {
-        objectName: "historySync"
-        text: HealthModel.busy ? qsTr("Syncing…") : qsTr("Sync now")
-        enabled: HealthModel.connected && !HealthModel.busy
-        ink: screen.ink; surface: screen.surface; accent: screen.accent
-        onClicked: HealthModel.refresh()
+    Column {
+        id: textRows
+        objectName: "historyTextRows"
+        visible: !screen.graphMode
+        width: screen.width
+        spacing: 6
+        Repeater {
+            model: textRows.visible ? HealthModel.rangeRows : []
+            delegate: Column {
+                id: entry
+                required property var modelData
+                width: textRows.width
+                Label {
+                    width: entry.width
+                    text: entry.modelData.date + " · " + entry.modelData.value
+                    color: screen.ink; textFormat: Text.PlainText; wrapMode: Text.Wrap
+                    font.bold: true
+                }
+                Label {
+                    width: entry.width
+                    text: entry.modelData.detail
+                    color: screen.secondary; textFormat: Text.PlainText; wrapMode: Text.Wrap
+                }
+            }
+        }
     }
     Label {
         width: screen.width

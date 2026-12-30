@@ -21,7 +21,7 @@ int main(int argc, char *argv[]) {
     }
     QGuiApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("Sable Health"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.4.1"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.6.0"));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     QCommandLineParser parser;
     parser.addHelpOption();
@@ -77,7 +77,7 @@ int main(int argc, char *argv[]) {
         auto *timer = new QTimer(&app);
         QObject::connect(timer, &QTimer::timeout, &app,
                          [&app, &qmlWarning, view, timer, step = 0]() mutable {
-                             if (step == 10) {
+                             if (step == 11) {
                                  timer->stop();
                                  app.exit(qmlWarning ? 1 : 0);
                                  return;

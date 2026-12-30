@@ -1,10 +1,10 @@
 # Design contract — native migration
 
-## Current live-only contract (0.4.1)
-
-Owner direction removes Demo from product controls, properties and compiled measurements. Retain the five tabs, four saved dashboard slots, Sable palette, minimum 48-unit targets and popup-first Back. Main pages expose Today/Yesterday/Sync now directly. A disconnected dashboard gives one clear Connect or Retry action. An existing staged client avoids a repeat file-path step. One explicit browser approval obtains a refresh grant; later app starts restore through the system keyring without launching a browser. Google-required reauthorization is an explicit exception, never an automatic popup.
-
-The Steps Visual card uses real seven-day observations as compact bars, not a goal example. Sleep shows actual stage totals with separate awake/light/deep/REM colours, without invented chronology or scores. Existing source/partial/missing semantics remain. Test-only synthetic fixtures and screenshots are engineering inputs, not a product mode or an owner test request. The manual heart-rate illustration is removed from Move.
+## Current live-only contract (SH-N3, 0.6.0)
+Read [SH-N3](SH_N3.md) first; it supersedes conflicting older descriptions below.
+The Android reference drives the Sable palette, five tabs, two hero/one wide/one full-width compact dashboard slots, Graph/Text, and no dashboard history. Sources is the only connection-control surface. Data pages use one viewing date and pull-to-refresh (keyboard R); there are no separate day-specific sync actions. History retains its window end date selector. Sources shows connection state and Google-reported record origins.
+Sleep displays validated chronological intervals if supplied; graphs use actual elapsed time and provider-local captions, retain gaps, distinguish alternate records, and never infer stages from summaries. Graph/Text with timeline/donut/stacked views and journal are available in Sleep. Steps Graph uses actual daily progress only after the owner sets a goal; equivalent Android choices, default No goal.
+Temperature display and its Google-reported origins use only exact selected provider dates; History uses only dates inside its selected window. Valid other-date responses surface an explicit date-filtered note; no matching record returned stays unavailable and invalid date data remains held. No new scopes, device pairing, clinical scores, offline health cache or Demo mode. Test-only executable is separate from the product. Android or OS source remains read-only. Native build/test and physical acceptance are independent.
 
 ## Historical N0–N2 rationale
 

@@ -143,6 +143,7 @@ protected:
         Q_ASSERT(request.url().host() == "health.googleapis.com");
         Q_ASSERT(request.rawHeader("Authorization") == "Bearer synthetic.token");
         Q_ASSERT(request.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt() == QNetworkRequest::ManualRedirectPolicy);
+        Q_ASSERT(!request.attribute(QNetworkRequest::Http2AllowedAttribute).toBool());
         Q_ASSERT(operation == (outgoing ? PostOperation : GetOperation));
         const auto response = handler ? handler(request, outgoing ? outgoing->readAll() : QByteArray{})
                                       : Response{calls == denyAt ? 401 : status, payload};
@@ -158,6 +159,163 @@ protected:
 class GoogleHealthTest : public QObject {
     Q_OBJECT
 private slots:
+    void sleepChronologyValidation() {
+        const auto interval = QJsonObject{{"startTime", "2026-11-01T04:00:00Z"},
+            {"endTime", "2026-11-01T11:00:00Z"}, {"startUtcOffset", "-14400s"}, {"endUtcOffset", "-18000s"}};
+        const auto period = [](QString start, QString end, QString kind, QString offset = "-18000s") {
+            return QJsonObject{{"startTime", start}, {"endTime", end}, {"startUtcOffset", offset},
+                {"endUtcOffset", offset}, {"type", kind}};
+        };
+        const auto awake = period("2026-11-01T07:00:00Z", "2026-11-01T07:15:00Z", "AWAKE");
+        const auto deep = period("2026-11-01T04:00:00Z", "2026-11-01T06:00:00Z", "DEEP", "-14400s");
+        const auto rem = period("2026-11-01T08:00:00Z", "2026-11-01T11:00:00Z", "REM");
+        QJsonObject sleep{{"interval", interval}, {"stages", QJsonArray{rem, awake, deep}}};
+        const auto parsed = parseSleepTimeline(sleep);
+        QCOMPARE(parsed.duration, 7 * 3600000LL);
+        QCOMPARE(parsed.start, QStringLiteral("2026-11-01 00:00:00"));
+        QCOMPARE(parsed.end, QStringLiteral("2026-11-01 06:00:00"));
+        QCOMPARE(parsed.periods.size(), 3);
+        QCOMPARE(parsed.periods[0].type, QStringLiteral("DEEP"));
+        QCOMPARE(parsed.periods[1].offset, 3 * 3600000LL);
+        QCOMPARE(parsed.periods[1].duration, 15 * 60000LL);
+        // Missing ranges are not filled; overlaps and out-of-session stages fail closed.
+        for (const auto &invalid : QJsonArray{QJsonArray{deep, deep},
+                QJsonArray{period("2026-11-01T03:00:00Z", "2026-11-01T05:00:00Z", "LIGHT")},
+                QJsonArray{period("2026-11-01T10:00:00Z", "2026-11-01T12:00:00Z", "LIGHT")},
+                QJsonArray{period("2026-11-01T07:00:00", "2026-11-01T08:00:00Z", "LIGHT")},
+                QJsonArray{period("2026-11-01T07:00:00Z", "2026-11-01T07:00:00Z", "LIGHT")}, false, QJsonArray{}}) {
+            sleep["stages"] = invalid;
+            QVERIFY(parseSleepTimeline(sleep).periods.isEmpty());
+        }
+        sleep["stages"] = QJsonArray{period("2026-11-01T07:00:00Z", "2026-11-01T08:00:00Z", "FUTURE_STAGE")};
+        QCOMPARE(parseSleepTimeline(sleep).periods.first().type, QStringLiteral("UNKNOWN"));
+        sleep["stages"] = QJsonArray{awake, rem};
+        sleep["summary"] = QJsonObject{{"minutesAsleep", "360"}};
+        sleep["metadata"] = QJsonObject{{"mainSleep", true}};
+        const auto result = read(QDate(2026, 11, 1), [&](const Request &plan) {
+            return plan.url.path().contains("/sleep/") ? sleepRows({QJsonObject{{"sleep", sleep}}}) : Response{200, "{}"};
+        });
+        QCOMPARE(result.primaryTimeline.periods.size(), 2);
+        sleep.remove("stages");
+        QVERIFY(parseSleepTimeline(sleep).periods.isEmpty());
+        // Raw individual records need their own chronology and must not alter primary totals.
+        auto raw = originSleep("raw-timeline", "FITBIT", "", 420);
+        auto rawSleep = raw.value("sleep").toObject();
+        rawSleep["interval"] = QJsonObject{{"startTime", "2026-12-24T23:00:00Z"},
+            {"endTime", "2026-12-25T07:00:00Z"}, {"startUtcOffset", "0s"}, {"endUtcOffset", "0s"}};
+        rawSleep["stages"] = QJsonArray{period("2026-12-25T01:00:00Z", "2026-12-25T02:00:00Z", "LIGHT", "0s")};
+        raw["sleep"] = rawSleep;
+        const auto sources = origins({{2, QJsonArray{raw, originSleep("other", "HEALTH_KIT", "", 380)}}});
+        QCOMPARE(sources.sleepRecords.size(), 2);
+        QVERIFY(sources.primaryTimeline.periods.isEmpty());
+        for (const auto &record : sources.sleepRecords) {
+            QCOMPARE(record.timeline.periods.size(), record.origin.contains("Fitbit") ? 1 : 0);
+        }
+    }
+
+    void chronologyRejectsInvalidProviderIntervalsAndExcessStages() {
+        const QJsonObject interval{{"startTime", "2026-12-24T23:00:00Z"},
+            {"endTime", "2026-12-25T07:00:00Z"}, {"startUtcOffset", "0s"}, {"endUtcOffset", "0s"}};
+        auto stage = interval; stage["type"] = "ASLEEP";
+        const auto timeline = [&](const QJsonObject &span, const QJsonArray &periods) {
+            return parseSleepTimeline({{"interval", span}, {"stages", periods}});
+        };
+        QCOMPARE(timeline(interval, {stage}).periods.first().type, QStringLiteral("ASLEEP"));
+        stage["type"] = "RESTLESS";
+        QCOMPARE(timeline(interval, {stage}).periods.first().type, QStringLiteral("RESTLESS"));
+        for (const auto &change : QList<QPair<QString, QJsonValue>>{
+                {"endTime", "invalidZ"}, {"endUtcOffset", "99999s"}, {"startUtcOffset", ""},
+                {"startTime", "2026-12-25T07:00:00Z"}, {"endTime", "2026-12-28T07:00:00Z"}}) {
+            auto invalid = interval; invalid[change.first] = change.second;
+            QCOMPARE(timeline(invalid, {stage}).duration, qint64(0));
+        }
+        for (const auto &change : QList<QPair<QString, QJsonValue>>{
+                {"endTime", "invalidZ"}, {"startUtcOffset", "99999s"}, {"endUtcOffset", "99999s"},
+                {"type", ""}, {"type", false}}) {
+            auto invalid = stage; invalid[change.first] = change.second;
+            QVERIFY(timeline(interval, {invalid}).periods.isEmpty());
+        }
+        QJsonArray excess;
+        for (int i = 0; i < 2049; ++i) excess.append(stage);
+        QVERIFY(timeline(interval, excess).periods.isEmpty());
+        QVERIFY(timeline(interval, {42}).periods.isEmpty());
+
+        const auto date = civil(Day).value("date");
+        QCOMPARE(providerRecordDate(date), Day);
+        for (const auto &invalid : QJsonArray{
+                QJsonObject{{"year", -1}, {"month", 12}, {"day", 25}},
+                QJsonObject{{"year", 10000}, {"month", 12}, {"day", 25}},
+                QJsonObject{{"year", 2026}, {"month", 12}, {"day", 25}, {"extra", 1}}})
+            QVERIFY(!providerRecordDate(invalid).isValid());
+        auto wall = civil(Day); wall.remove("time");
+        QCOMPARE(providerSessionTime({{"civilStartTime", wall}}, "start").time(), QTime(0, 0));
+        wall["time"] = QJsonObject{{"hours", "1"}};
+        QVERIFY(!providerSessionTime({{"civilStartTime", wall}}, "start").isValid());
+    }
+
+    void pageValidationAndRollupCheckpoints() {
+        const auto plan = request(0, Day);
+        const auto one = bucket("steps", "countSum", "1");
+        int calls = 0;
+        const auto collected = collectPages(plan, [&](const Request &request) {
+            const auto body = QJsonDocument::fromJson(request.body).object();
+            ++calls;
+            if (calls == 1 && !body.contains("pageToken"))
+                return Response{200, encode({{"rollupDataPoints", QJsonArray{}}, {"nextPageToken", "second"}})};
+            if (calls == 2 && body.value("pageToken") == "second")
+                return rollup({one});
+            return Response{400, {}};
+        }, "rollupDataPoints");
+        QCOMPARE(calls, 2);
+        QCOMPARE(parse(0, Day, collected).value, qint64(1));
+        for (const auto &value : QJsonArray{false, 42, QString(2049, 'x')}) {
+            const auto failed = collectPages(plan, [&](const Request &) {
+                return Response{200, encode({{"nextPageToken", value}})};
+            }, "rollupDataPoints");
+            QCOMPARE(failed.check, Check::PageToken);
+            QCOMPARE(failed.issue, Issue::Incomplete);
+            QVERIFY(failed.body.isEmpty());
+        }
+        calls = 0;
+        const auto combined = collectPages(plan, [&](const Request &) {
+            // Each page fits the limit, whereas the accumulated payload does not.
+            ++calls;
+            return Response{200, encode({{"rollupDataPoints", QJsonArray{QString(300000, 'x')}},
+                {"nextPageToken", QString::number(calls)}})};
+        }, "rollupDataPoints");
+        QCOMPARE(calls, 2);
+        QCOMPARE(combined.check, Check::PageLimit);
+        QVERIFY(combined.body.isEmpty());
+
+        auto malformed = one;
+        auto start = civil(Day); start["time"] = false;
+        malformed["civilStartTime"] = start;
+        QCOMPARE(parse(0, Day, rollup({malformed})).check, Check::WindowBoundary);
+        start["time"] = QJsonObject{{"hours", "0"}};
+        malformed["civilStartTime"] = start;
+        QCOMPARE(parse(0, Day, rollup({malformed})).check, Check::WindowBoundary);
+        const auto level = [](const QString &type, const QJsonValue &minutes) {
+            return QJsonObject{{"activityLevel", type}, {"activeMinutesSum", minutes}};
+        };
+        const auto active = [&](const QJsonValue &levels) {
+            return parse(6, Day, rollup({bucket("activeMinutes", "activeMinutesRollupByActivityLevel", levels)}));
+        };
+        auto absent = bucket("activeMinutes", "activeMinutesRollupByActivityLevel", QJsonArray{});
+        absent["activeMinutes"] = QJsonObject{};
+        QCOMPARE(parse(6, Day, rollup({absent})).status, Status::Missing);
+        for (const auto &bad : QJsonArray{true, QJsonArray{level("MODERATE", "bad")},
+                QJsonArray{level("MODERATE", "5"), level("MODERATE", "6")},
+                QJsonArray{level("UNKNOWN", "1")}})
+            QCOMPARE(active(bad).check, Check::ActivityLevels);
+        QCOMPARE(active(QJsonArray{level("VIGOROUS", "15")}).value, qint64(15));
+        QCOMPARE(checkText(Check::WindowCount), QStringLiteral("window-count"));
+        QCOMPARE(checkText(Check::WindowBoundary), QStringLiteral("window-boundary"));
+        QCOMPARE(checkText(Check::ActivityLevels), QStringLiteral("activity-levels"));
+        QCOMPARE(checkText(Check::PageLimit), QStringLiteral("page-limit"));
+        QCOMPARE(checkText(Check::BodyLimit), QStringLiteral("body-limit"));
+        QCOMPARE(checkText(Check::NumericValue), QStringLiteral("numeric-value"));
+    }
+
     void init() { QTest::failOnWarning(QRegularExpression("QIODevice::read.*device not open")); }
 
     void realHttpReplyAbortIsQuiet_data() {
@@ -237,6 +395,65 @@ private slots:
                 QVERIFY(summary.range.points.isEmpty() && summary.history.isEmpty());
                 QVERIFY(summary.origins.isEmpty() && summary.stageTotals.isEmpty());
             }
+        }
+    }
+
+    void phaseBudgetLeavesTimeForLaterReadsAndRetainsAbsoluteCeiling() {
+        FakeManager manager; manager.delay = 80;
+        Transport transport(manager, "synthetic.token", {}, {100, 400});
+        const auto daily = request(0, Day);
+        const auto origin = request(2, Day);
+        transport.beginPhase(15);
+        transport.preload({daily});
+        QCOMPARE(transport.fetch(daily).issue, Issue::TimeLimit);
+        QCOMPARE(manager.active, 0);
+        QCOMPARE(manager.calls, 1);
+        manager.delay = 0;
+        transport.beginPhase(200);
+        transport.preload({origin});
+        QCOMPARE(transport.fetch(origin).status, 200);
+        QCOMPARE(transport.fetch(daily).status, 200);
+        QCOMPARE(manager.calls, 3);
+        QCOMPARE(manager.active, 0);
+        QVERIFY(manager.peak <= 3);
+
+        FakeManager slow; slow.delay = 200;
+        Transport capped(slow, "synthetic.token", {}, {100, 20});
+        capped.beginPhase(1000);
+        QCOMPARE(capped.fetch(daily).issue, Issue::TimeLimit);
+        const int attempts = slow.calls;
+        QTest::qWait(25); // Allow the absolute ceiling to expire even on a coarse timer.
+        capped.beginPhase(1000);
+        QCOMPARE(capped.fetch(origin).issue, Issue::TimeLimit);
+        QCOMPARE(slow.calls, attempts);
+    }
+
+    void dailySnapshotPrecedesOriginReadsAndLateDenialStillClears() {
+        for (const int denyAt : {0, 16}) {
+            FakeManager manager; manager.denyAt = denyAt;
+            int published = 0;
+            const auto result = fetchSession(Day, "synthetic.token", manager, {}, {}, {},
+                [&](const Summary &snapshot) {
+                    ++published;
+                    QVERIFY(snapshot.provisional);
+                    QCOMPARE(snapshot.date, Day);
+                    QCOMPARE(snapshot.sourceState, SourceState::NotRead);
+                    QCOMPARE(snapshot.sourceExpected, 8);
+                    QCOMPARE(manager.calls, 15);
+                    QCOMPARE(snapshot.metrics.size(), 13);
+                });
+            QCOMPARE(published, 1);
+            QVERIFY(!result.provisional);
+            if (denyAt) {
+                QCOMPARE(result.metrics.value(0).status, Status::Denied);
+                QCOMPARE(result.metrics.value(0).httpStatus, 401);
+                QVERIFY(result.history.isEmpty() && result.origins.isEmpty());
+            } else {
+                QCOMPARE(result.sourceState, SourceState::Complete);
+                QCOMPARE(result.sourceCategories, 8);
+                QCOMPARE(manager.calls, 23);
+            }
+            QVERIFY(manager.peak <= 3 && manager.active == 0);
         }
     }
 
@@ -485,8 +702,10 @@ private slots:
         QVERIFY(issueText(outOfRange).contains("difference failed validation"));
         row = complete; row["date"] = civil(Day.addDays(-1)).value("date");
         const auto wrongDate = parseRow(row);
-        QCOMPARE(wrongDate.issue, Issue::WrongRecordDate);
-        QVERIFY(issueText(wrongDate).contains("date differs"));
+        QCOMPARE(wrongDate.status, Status::Missing);
+        QCOMPARE(wrongDate.issue, Issue::NoMatchingRecordDate);
+        QVERIFY(wrongDate.temperatureDateFiltered);
+        QVERIFY(issueText(wrongDate).contains("No matching temperature record"));
         const QJsonObject point{{"dailySleepTemperatureDerivations", complete}};
         const auto duplicate = parse(13, Day, {200, encode({{"dataPoints", QJsonArray{point, point}}})});
         QCOMPARE(duplicate.status, Status::Multiple);
@@ -524,7 +743,11 @@ private slots:
         QCOMPARE(metric.missingBaselines, 1);
         QCOMPARE(parseRows({noBaseline, noBaseline}).issue, Issue::BaselineUnavailable);
         QCOMPARE(parseRows({}).status, Status::Missing);
-        QCOMPARE(parseRows({first, point(30.0, 31.0, Day.addDays(-1))}).issue, Issue::WrongRecordDate);
+        const auto filtered = parseRows({first, point(30.0, 31.0, Day.addDays(-1))});
+        QCOMPARE(filtered.status, Status::Available);
+        QCOMPARE(filtered.value, 9950);
+        QCOMPARE(filtered.recordCount, 1);
+        QVERIFY(filtered.temperatureDateFiltered);
         QCOMPARE(parseRows({first, point(30.0, "invalid")}).issue, Issue::TemperatureFields);
         QCOMPARE(parseRows({first, point(100.0, 30.0)}).issue, Issue::TemperatureDifference);
         QJsonArray tooMany;
@@ -551,6 +774,104 @@ private slots:
         QVERIFY(result.metrics.value(13).fetchedAt.isValid());
         QVERIFY(result.fetchedAt.isValid());
         QVERIFY(!result.incomplete);
+    }
+
+    void temperatureDateWindowFilteringAcrossSync() {
+        const auto point = [](QDate day, const QString &name, const QString &platform, double nightly) {
+            auto row = originDaily(13, name, platform);
+            row["dailySleepTemperatureDerivations"] = QJsonObject{
+                {"date", civil(day).value("date")}, {"nightlyTemperatureCelsius", nightly},
+                {"baselineTemperatureCelsius", 34.0}};
+            return row;
+        };
+        const auto matching = point(Day, "same-date", "FITBIT", 33.5);
+        const auto yesterday = point(Day.addDays(-1), "previous-date", "HEALTH_KIT", 34.5);
+        const auto tomorrow = point(Day.addDays(1), "next-date", "FITBIT", 35.0);
+        auto reconciled = matching;
+        reconciled["dataPointName"] = reconciled.take("name");
+        reconciled.remove("dataSource");
+        FakeManager manager;
+        bool filtersExact = true;
+        manager.handler = [&](const QNetworkRequest &request, const QByteArray &) {
+            const auto path = request.url().path();
+            if (!path.contains("/daily-sleep-temperature-derivations/"))
+                return Response{200, "{}"};
+            const auto filter = QUrlQuery(request.url()).queryItemValue("filter");
+            filtersExact = filtersExact && filter == QStringLiteral("daily_sleep_temperature_derivations.date >= \"2026-12-25\" AND daily_sleep_temperature_derivations.date < \"2026-12-26\"");
+            if (path.endsWith(":reconcile")) {
+                if (!QUrlQuery(request.url()).hasQueryItem("pageToken"))
+                    return Response{200, encode({{"dataPoints", QJsonArray{yesterday}}, {"nextPageToken", "date-page"}})};
+                return sleepRows({reconciled, tomorrow});
+            }
+            return sleepRows({yesterday, matching, tomorrow});
+        };
+        const auto result = fetchSession(Day, "synthetic.token", manager);
+        QVERIFY(filtersExact);
+        QCOMPARE(result.metrics.size(), 13);
+        QCOMPARE(result.sourceCategories, 8);
+        QCOMPARE(result.sourceExpected, 8);
+        QVERIFY(!result.incomplete);
+        QCOMPARE(result.sourceState, SourceState::Complete);
+        const auto metric = result.metrics.value(13);
+        QCOMPARE(metric.status, Status::Available);
+        QCOMPARE(metric.value, 9950);
+        QCOMPARE(metric.recordCount, 1);
+        QVERIFY(metric.temperatureDateFiltered);
+        QVERIFY(result.sourceTemperatureDateFiltered);
+        QCOMPARE(result.sourceRecordCount, 1);
+        QCOMPARE(result.origins.size(), 1);
+        QCOMPARE(result.origins.first().label, QStringLiteral("Fitbit"));
+        QCOMPARE(metric.origin, QStringLiteral("Fitbit"));
+        QVERIFY(result.sourceFailures.isEmpty());
+        QCOMPARE(result.requestCount, 24);
+        QVERIFY(manager.peak <= 3);
+        // Selection for yesterday must not borrow the current day's reading.
+        const auto older = parse(13, Day.addDays(-1), sleepRows({matching, yesterday, tomorrow}));
+        QCOMPARE(older.value, 10050);
+        QCOMPARE(older.recordCount, 1);
+        auto missing = parse(13, Day, sleepRows({yesterday, tomorrow}));
+        QCOMPARE(missing.status, Status::Missing);
+        QCOMPARE(missing.issue, Issue::NoMatchingRecordDate);
+        QVERIFY(!hasReadings(missing));
+        QVERIFY(missing.temperatureDateFiltered);
+        auto originResult = origins({{13, {yesterday, tomorrow}}});
+        QCOMPARE(originResult.sourceState, SourceState::Complete);
+        QCOMPARE(originResult.sourceCategories, 8);
+        QCOMPARE(originResult.sourceRecordCount, 0);
+        QVERIFY(originResult.sourceTemperatureDateFiltered);
+        QVERIFY(originResult.origins.isEmpty());
+        // Malformed dates must still hold both reads atomically. No fallback
+        // to the response order, provider identity, or a phone-local date.
+        for (const auto &badDate : QJsonArray{QJsonValue(QJsonValue::Null), "2026-12-25",
+                 QJsonObject{{"year", 2026}, {"month", 12}}, QJsonObject{{"year", 2026}, {"month", 12}, {"day", 25.5}},
+                 QJsonObject{{"year", 2026}, {"month", 2}, {"day", 30}}}) {
+            auto bad = matching;
+            auto fields = bad.value("dailySleepTemperatureDerivations").toObject();
+            fields["date"] = badDate;
+            bad["dailySleepTemperatureDerivations"] = fields;
+            const auto failed = parse(13, Day, sleepRows({matching, bad}));
+            QCOMPARE(failed.status, Status::Held);
+            QCOMPARE(failed.issue, Issue::InvalidRecordDate);
+            QCOMPARE(failed.check, Check::RecordDate);
+            QVERIFY(!hasReadings(failed));
+            const auto badOrigin = origins({{13, {yesterday, matching, bad}}});
+            QCOMPARE(badOrigin.sourceState, SourceState::Partial);
+            QCOMPARE(badOrigin.sourceCategories, 7);
+            QCOMPARE(badOrigin.sourceRecordCount, 0);
+            QCOMPARE(badOrigin.sourceFailures.value(13).issue, Issue::InvalidRecordDate);
+            QCOMPARE(badOrigin.sourceFailures.value(13).check, Check::RecordDate);
+            QVERIFY(!badOrigin.sourceTemperatureDateFiltered);
+        }
+        auto bad = matching;
+        auto fields = bad.value("dailySleepTemperatureDerivations").toObject();
+        fields.remove("date"); bad["dailySleepTemperatureDerivations"] = fields;
+        QCOMPARE(parse(13, Day, sleepRows({bad})).issue, Issue::InvalidRecordDate);
+        QCOMPARE(parse(13, Day, sleepRows({QJsonObject{}})).check, Check::PayloadObject);
+        QCOMPARE(parse(13, Day, sleepRows({42})).check, Check::RowObject);
+        auto conflict = yesterday;
+        conflict["name"] = matching.value("name");
+        QCOMPARE(origins({{13, {matching, conflict}}}).sourceFailures.value(13).check, Check::ConflictingResource);
+        QCOMPARE(parse(13, Day, {200, encode({{"dataPoints", QJsonArray{matching}}, {"nextPageToken", "incomplete"}})}).check, Check::PageToken);
     }
 
     void originPlansUseOnlyFixedReadOnlyLists() {
@@ -694,6 +1015,42 @@ private slots:
         QCOMPARE(result.omittedOrigins, 4);
         QCOMPARE(result.sleepRecords.size(), 8);
         QCOMPARE(result.omittedSleepRecords, 12);
+    }
+
+    void partialSyncRetainsCategorySpecificCheckpoints() {
+        // Reproduce the 12/13 and 7/8 shape with synthetic exercise data.
+        // This fixture does not imply that exercise failed on the live device.
+        FakeManager manager;
+        manager.handler = [](const QNetworkRequest &request, const QByteArray &) {
+            if (request.url().path().contains("/exercise/"))
+                return sleepRows({QJsonObject{{"exercise", QJsonObject{{"interval", QJsonObject{}}}}}});
+            return Response{200, "{}"};
+        };
+        const auto result = fetchSession(Day, "synthetic.token", manager);
+        int checked = 0;
+        for (const auto &metric : result.metrics)
+            if (metric.status != Status::Held && metric.status != Status::Denied) ++checked;
+        QCOMPARE(checked, 12);
+        QCOMPARE(result.metrics.size(), 13);
+        QCOMPARE(result.sourceCategories, 7);
+        QCOMPARE(result.sourceExpected, 8);
+        QCOMPARE(result.metrics.value(9).issue, Issue::InvalidResponse);
+        QCOMPARE(result.metrics.value(9).check, Check::SessionTime);
+        QCOMPARE(result.sourceFailures.size(), 1);
+        QCOMPARE(result.sourceFailures.value(9).issue, Issue::InvalidResponse);
+        QCOMPARE(result.sourceFailures.value(9).check, Check::SessionTime);
+        QCOMPARE(checkText(Check::SessionTime), QStringLiteral("session-time"));
+        QCOMPARE(collectPages(Sources::plans(Day).value(9), [](const Request &) {
+            return Response{200, "{bad"};
+        }, "dataPoints").check, Check::JsonObject);
+        QCOMPARE(collectPages(Sources::plans(Day).value(9), [](const Request &) {
+            return Response{200, "{\"dataPoints\":false}"};
+        }, "dataPoints").check, Check::RecordArray);
+        const auto badDate = originDaily(4, "synthetic", "FITBIT");
+        auto row = badDate;
+        row["dailyRestingHeartRate"] = QJsonObject{{"date", civil(Day.addDays(-1)).value("date")}};
+        const auto originResult = origins({{4, {row}}});
+        QCOMPARE(originResult.sourceFailures.value(4).check, Check::RecordDate);
     }
 
     void originPageFailuresAndAccessChanges() {
@@ -850,8 +1207,8 @@ private slots:
         QVERIFY(issueText({Status::Held, -1, false, Issue::Network}).contains("Network"));
         QVERIFY(issueText({Status::Held, -1, false, Issue::TimeLimit}).contains("time limit"));
         QVERIFY(!fetchSession(Day, "synthetic.token", cancel, {}, {0, 100}).date.isValid());
-        QVERIFY(!fetchSession(Day, "synthetic.token", cancel, {}, {8001, 45001}).date.isValid());
-        QVERIFY(!fetchSession(Day, "synthetic.token", cancel, {}, {10, 45001}).date.isValid());
+        QVERIFY(!fetchSession(Day, "synthetic.token", cancel, {}, {ReadLimits::MaxRequestMs + 1, ReadLimits::MaxTotalMs}).date.isValid());
+        QVERIFY(!fetchSession(Day, "synthetic.token", cancel, {}, {10, ReadLimits::MaxTotalMs + 1}).date.isValid());
         FakeManager offline;
         offline.status = 0;
         QCOMPARE(fetchSession(Day, "synthetic.token", offline).metrics.value(0).issue, Issue::Network);

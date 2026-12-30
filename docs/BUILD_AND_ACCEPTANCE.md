@@ -1,8 +1,10 @@
-# Current 0.4.1 live-only acceptance
+# Current SH-N3 acceptance (0.6.0)
 
-The owner has parked the reboot investigation and accepted the prior Google integration observations. No manual Demo test is requested. Verify the new exact source with native/security/Sonar gates, then the existing pinned ARM64 SDK. Run --check-keyring as the native phone user before the explicit preview; it reports availability only. No OS/keyring installation or Android work is included.
+PR #3 merged source is the exact baseline; no SH-N3 device/CI result is inherited. See [SH-N3](SH_N3.md) for ZIP-first intake, existing pinned SDK, synthetic automated tests and minimal live checks. Use the same staged Google Desktop client, system keyring and temporary preview; no OS change or reapproval is required solely for a version update. Actual Google expiry/revocation may require explicit approval. No live screenshots are collected.
 
-One final Connect/approval should populate real records. Close/reopen this exact app and confirm automatic live refresh with no browser. Rebuild/reopen the same application identity and confirm the saved connection remains. Use Today/Yesterday/Today, Sync now, main tabs and History. Confirm updated live visual displays, both themes and popup-first Back. Disconnect must clear data and remove/disable automatic reconnection; reconnect after deliberate Disconnect requires consent. Google revocation/token expiry can require renewed approval, especially seven-day Testing grants. Report only fixed statuses/pass-fail, not credentials or private readings. Actual keyring availability and new-head physical behavior remain unqualified until observed.
+R3 extends temporary target QA to ten groups, adding native-account and private-session credential-store regression. A missing private D-Bus runner is a HOLD, not a reason to use the real keyring. Existing R2 synthetic and diagnostic receipts establish the prior candidate outcome only. The R3 live check is reopening and observing the restored connection/data without new browser consent (unless the existing grant genuinely expired or was revoked). See SH_N3.md.
+
+R4: Owner R3 exact native build, ten automated test groups and synthetic capture verification passed, but live shared refresh was incomplete and the owner reported a reboot on Vitals. R4 requires the exact R3 tree/evidence, a new build, private synthetic QA including repeated live-shaped Wayland refresh and stable boot identity, and review of the read-only crash census before controlled live validation. No new physical reboot acceptance is inherited from prior tests.
 
 ## Historical procedures (superseded where they mention Demo or session-only sign-in)
 

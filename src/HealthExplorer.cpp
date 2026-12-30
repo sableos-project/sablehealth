@@ -9,7 +9,7 @@ bool HealthModel::commitPreferences(const Preferences::State &state) {
         m_preferencesStatus = QStringLiteral("Choose four different widgets and supported display styles.");
         emit preferencesChanged(); return false;
     }
-    if (state.appearance == m_preferences.appearance && state.widgets == m_preferences.widgets && state.styles == m_preferences.styles && m_preferencesStatus.isEmpty())
+    if (state.appearance == m_preferences.appearance && state.widgets == m_preferences.widgets && state.styles == m_preferences.styles && state.stepGoal == m_preferences.stepGoal && m_preferencesStatus.isEmpty())
         return true;
     if (!Preferences::save(m_preferencesFile, state)) {
         m_preferencesStatus = QStringLiteral("Layout could not be saved · Previous choices kept");
@@ -52,12 +52,28 @@ int HealthModel::rangeMetricIndex() const {
 
 void HealthModel::changeRange(GoogleHealth::HistoryQuery query) {
     if (!GoogleHealth::History::valid(query) || query == m_query) return;
-    m_query = query; ++m_generation; m_cancel->store(true); m_summary.range = {};
-    emit sessionChanged();
-    refresh();
+    m_query = query;
+    if (needsRange()) {
+        ++m_generation;
+        m_cancel->store(true);
+        m_summary.range = {};
+        m_readQueued = false;
+        notifyData();
+        emit sessionChanged();
+        requestRead();
+    } else {
+        notifyData();
+        emit sessionChanged();
+    }
 }
 
 void HealthModel::openHistory() { auto query = m_query; query.enabled = true; changeRange(query); }
+void HealthModel::closeHistory() {
+    if (!m_query.enabled) return;
+    m_query.enabled = false;
+    notifyData();
+    emit sessionChanged();
+}
 void HealthModel::setRangeMetric(int id) { auto query = m_query; query.metric = id; query.enabled = true; changeRange(query); }
 void HealthModel::setRangeDays(int days) { auto query = m_query; query.days = days; query.enabled = true; changeRange(query); }
 QString HealthModel::rangeTitle() const { return QString::fromUtf8(sh_widget_name(m_query.metric)); }
@@ -104,9 +120,10 @@ QString HealthModel::rangeStatus() const {
         return (range.stale ? QStringLiteral("Previous sync · ") : QString{})
             + GoogleHealth::issueText({GoogleHealth::Status::Held, -1, false, range.issue, range.httpStatus});
     const auto rows = rangeRows();
-    if (rows.isEmpty()) return QStringLiteral("Use Sync now to read this window");
+    if (rows.isEmpty()) return QStringLiteral("Pull to refresh or press R to read this window");
     int plotted = 0;
     for (const auto &row : rows) if (!row.toMap().value("plot").isNull()) ++plotted;
     return QStringLiteral("%1 days · %2 numeric readings · %3 gaps%4").arg(m_query.days).arg(plotted)
-        .arg(rows.size() - plotted).arg(range.partial ? QStringLiteral(" · Some records could not be read") : QString{});
+        .arg(rows.size() - plotted).arg(range.partial ? QStringLiteral(" · Some records could not be read") : QString{})
+        + (range.temperatureDateFiltered ? QStringLiteral(" · Other-date temperature records excluded") : QString{});
 }

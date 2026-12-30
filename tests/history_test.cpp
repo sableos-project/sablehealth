@@ -126,6 +126,37 @@ private slots:
         QVERIFY(two.partial);
     }
 
+    void temperatureHistoryFiltersOnlyValidOutsideDates() {
+        const auto point = [](QDate day, double nightly) {
+            return daily(day, 13, {{"nightlyTemperatureCelsius", nightly}, {"baselineTemperatureCelsius", 34.0}});
+        };
+        const auto current = point(Day, 33.5);
+        const auto previous = point(Day.addDays(-1), 34.5);
+        const auto outside = point(Day.addDays(-7), 30.0);
+        const auto future = point(Day.addDays(1), 35.0);
+        const auto result = History::read(Day, {13, 7, true}, [&](const Request &) {
+            return rows({future, previous, outside, current});
+        });
+        QVERIFY(result.temperatureDateFiltered);
+        QVERIFY(!result.partial);
+        QCOMPARE(result.issue, Issue::None);
+        QCOMPARE(result.points.size(), 7);
+        QCOMPARE(result.points.last().metric.value, 9950);
+        QCOMPARE(result.points[5].metric.value, 10050);
+        QCOMPARE(result.points.first().metric.status, Status::Missing);
+        auto bad = current;
+        auto value = bad.value("dailySleepTemperatureDerivations").toObject();
+        value["date"] = "invalid";
+        bad["dailySleepTemperatureDerivations"] = value;
+        const auto held = History::read(Day, {13, 7, true}, [&](const Request &) { return rows({current, bad}); });
+        QCOMPARE(held.issue, Issue::InvalidRecordDate);
+        QVERIFY(held.points.isEmpty());
+        const auto empty = History::read(Day, {13, 7, true}, [&](const Request &) { return rows({outside, future}); });
+        QVERIFY(empty.temperatureDateFiltered);
+        QCOMPARE(empty.points.size(), 7);
+        for (const auto &day : empty.points) QCOMPARE(day.metric.status, Status::Missing);
+    }
+
     void dailyMetricsValidateFieldsWithoutAveraging() {
         for (const auto id : {4, 5, 11, 12, 15}) {
             const auto response = rows({daily(Day, id, {{QString::fromUtf8(sh_provider_field(id, 2)), id == 4 ? QJsonValue("50") : QJsonValue(50.0)}})});
@@ -188,12 +219,12 @@ private slots:
         const auto path = directory.filePath("config/preferences.json");
         auto first = Preferences::load(path); QVERIFY(first.status.isEmpty());
         QCOMPARE(first.state.widgets, QVariantList({0, 1, 3, 5}));
-        Preferences::State state; state.appearance = "Dark"; state.widgets = {5, 4, 3, 0}; state.styles = {0, 0, 1, 1};
+        Preferences::State state; state.appearance = "Dark"; state.widgets = {5, 4, 3, 0}; state.styles = {0, 0, 1, 1}; state.stepGoal = 8000;
         QVERIFY(Preferences::save(path, state));
         const auto saved = Preferences::load(path); QVERIFY(saved.status.isEmpty());
-        QCOMPARE(saved.state.appearance, state.appearance); QCOMPARE(saved.state.widgets, state.widgets); QCOMPARE(saved.state.styles, state.styles);
+        QCOMPARE(saved.state.appearance, state.appearance); QCOMPARE(saved.state.widgets, state.widgets); QCOMPARE(saved.state.styles, state.styles); QCOMPARE(saved.state.stepGoal, state.stepGoal);
         const auto data = readFile(path); const auto object = QJsonDocument::fromJson(data).object();
-        QCOMPARE(object.size(), 4); QVERIFY(!data.contains("token") && !data.contains("demo") && !data.contains("records"));
+        QCOMPARE(object.size(), 5); QVERIFY(!data.contains("token") && !data.contains("demo") && !data.contains("records"));
         QVERIFY(!(QFile::permissions(path) & (QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ReadOther | QFileDevice::WriteOther)));
         state.widgets = {0, 0, 3, 5}; QVERIFY(!Preferences::save(path, state)); QCOMPARE(readFile(path), data);
         QVERIFY(!Preferences::save("relative.json", Preferences::State{}));

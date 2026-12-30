@@ -7,6 +7,7 @@ namespace Preferences {
 struct State {
     QString appearance = QStringLiteral("System");
     State();
+    int stepGoal = 0;
     QVariantList widgets;
     QVariantList styles;
 };

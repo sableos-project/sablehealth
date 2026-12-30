@@ -6,13 +6,14 @@ import Sable.Health
 
 Rectangle {
     id: chart
+    property bool showGraph: true
     required property int series
     required property color accent
     required property color surface
     required property color ink
     required property color secondary
-    readonly property var samples: HealthModel.history(series)
-    readonly property bool stale: HealthModel.sessionActive && HealthModel.historyStale(series)
+    readonly property var samples: visible ? (series === 0 ? HealthModel.stepsHistory : HealthModel.restingHistory) : []
+    readonly property bool stale: visible && (series === 0 ? HealthModel.stepsHistoryStale : HealthModel.restingHistoryStale)
     readonly property real lowerBound: series === 0 || samples.length !== 7 ? 0 : Math.max(0, Math.min.apply(null, samples) - 5)
     readonly property real upperBound: samples.length !== 7 ? 1 : Math.max(lowerBound + 1, Math.max.apply(null, samples) + (series === 0 ? 0 : 5))
     implicitHeight: body.implicitHeight + 24
@@ -41,13 +42,14 @@ Rectangle {
         }
         Canvas {
             id: plot
-            visible: chart.samples.length === 7
+            visible: chart.showGraph && chart.samples.length === 7
             width: body.width
             height: 80
             Accessible.role: Accessible.Graphic
             objectName: "historyPlot"
             Accessible.name: qsTr("Google Health · ") +
                 (chart.series === 0 ? qsTr("Steps history") : qsTr("Resting heart rate history"))
+            onVisibleChanged: { if (visible) requestPaint() }
             onWidthChanged: requestPaint()
             onHeightChanged: requestPaint()
             Connections {
@@ -58,6 +60,7 @@ Rectangle {
                 function onUpperBoundChanged() { plot.requestPaint() }
             }
             onPaint: {
+                if (!visible || width <= 0 || height <= 0) return
                 const ctx = getContext("2d")
                 ctx.clearRect(0, 0, width, height)
                 if (chart.samples.length !== 7)
