@@ -790,7 +790,9 @@ private slots:
         model.refresh();
         QTRY_VERIFY(!model.connected() && !model.busy());
         QVERIFY(!model.sessionActive());
-        QVERIFY(model.sessionStatus().contains("Access changed"));
+        // Disconnect clears records synchronously, but keyring removal reports its
+        // final status asynchronously. Wait for the successful cleanup receipt.
+        QTRY_COMPARE(model.sessionStatus(), QStringLiteral("Access changed · Connect again · Disconnected · Saved Google connection removed"));
         denied.store(false);
         block.store(true);
         connectAccount();
@@ -1216,7 +1218,9 @@ private slots:
         QCOMPARE(browsers, 1);
         QCOMPARE(manager.calls, 2);
         QVERIFY(!model.sessionActive());
-        QVERIFY(model.sessionStatus().contains("Access changed"));
+        // Disconnect clears records synchronously, but keyring removal reports its
+        // final status asynchronously. Wait for the successful cleanup receipt.
+        QTRY_COMPARE(model.sessionStatus(), QStringLiteral("Access changed · Connect again · Disconnected · Saved Google connection removed"));
         QCOMPARE(model.metric(0).value("value").toString(), QStringLiteral("—"));
         QVERIFY(model.syncCoverage().isEmpty());
     }

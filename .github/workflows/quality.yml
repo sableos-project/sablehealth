@@ -27,9 +27,34 @@ jobs:
       - name: Install host build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y dbus-daemon cmake g++ gcovr python3-coverage qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-dialogs qml6-module-qtquick-layouts qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript
+          sudo apt-get install --no-install-recommends -y dbus-daemon cmake g++ gcovr python3-coverage libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev libxcb-cursor0
           rustup toolchain install 1.92.0 --profile minimal --component rustfmt --component clippy --component llvm-tools-preview
           cargo install cargo-llvm-cov --version 0.6.16 --locked
+      # Match the version qualified by the SableOS-native SDK and Titan 2.
+      # Do not resolve Qt from Ubuntu's older distro packages.
+      - name: Install pinned Qt desktop SDK
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: '6.12.1'
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          aqtversion: '==3.3.0'
+          py7zrversion: '==1.1.0'
+          install-deps: 'true'
+          cache: 'false'
+      - name: Verify pinned Qt SDK and configure discovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(realpath "${QT_ROOT_DIR:?Qt SDK root missing}")"
+          test -x "$root/bin/qmake"
+          test "$("$root/bin/qmake" -query QT_VERSION)" = '6.12.1'
+          test -f "$root/lib/cmake/Qt6/Qt6Config.cmake"
+          test -f "$root/qml/QtQuick/Controls/qmldir"
+          test -f "$root/qml/QtQuick/Layouts/qmldir"
+          printf 'CMAKE_PREFIX_PATH=%s\nQt6_ROOT=%s\nQt6_DIR=%s/lib/cmake/Qt6\n' "$root" "$root" "$root" >> "$GITHUB_ENV"
+          echo "PASS_CI_QT_VERSION=6.12.1"
       - name: Preflight (Rust and Qt)
         run: bash tools/preflight.sh
       - name: Real coverage (Rust, C++ and Python)
@@ -40,7 +65,7 @@ jobs:
           /usr/bin/python3 -B -m coverage xml -o coverage/python.xml
           test -s coverage/python.xml
           cargo llvm-cov --manifest-path core/Cargo.toml --locked --offline --lcov --output-path "$PWD/coverage/rust.lcov" --fail-under-lines 80
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DSABLEHEALTH_COVERAGE=ON
+          cmake -S . -B build -DQt6_DIR="$Qt6_DIR" -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DSABLEHEALTH_COVERAGE=ON
           cmake --build build --parallel 2
           ctest --test-dir build --output-on-failure
           # Keep the unfiltered compiler branch report and line gate. Sonar receives
@@ -50,6 +75,17 @@ jobs:
           test -s coverage/cpp-raw.xml
           test -s coverage/rust.lcov
           test -s coverage/cpp.xml
+      - name: Verify compiled Qt dependency
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(sed -n 's/^Qt6_DIR:PATH=//p' build/CMakeCache.txt)" = "$Qt6_DIR"
+          linked="$(ldd build/sablehealth)"
+          printf '%s\n' "$linked"
+          if grep -q 'not found' <<< "$linked"; then exit 1; fi
+          core="$(awk '$1 == "libQt6Core.so.6" && $2 == "=>" {print $3}' <<< "$linked")"
+          test "$(realpath "$core")" = "$(realpath "$QT_ROOT_DIR/lib/libQt6Core.so.6.12.1")"
+          echo "PASS_CI_LINKED_QT=6.12.1"
       - name: SonarQube Cloud
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         uses: SonarSource/sonarqube-scan-action@fd88b7d7ccbaefd23d8f36f73b59db7a3d246602 # v6.0.0
@@ -60,7 +96,7 @@ jobs:
         env:
           SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake -S . -B build-release -DQt6_DIR="$Qt6_DIR" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
           cmake --build build-release --parallel 2
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build-release/sablehealth --smoke-test
           cmake --install build-release --prefix "$PWD/build/stage"

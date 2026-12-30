@@ -18,7 +18,7 @@ Device acceptance HOLD: owner-reported full reboot remains unresolved; the owner
 
 Current candidate: SH-N2 (0.4.1), documented in [SH_N2.md](SH_N2.md). The SH-N1/SH-N1.1 paragraphs below are historical review procedures; PR #2 is merged with owner Titan 2 acceptance. N2 must pass its own exact-head checks and temporary preview review. No older pending-state paragraph transfers or cancels an observed acceptance.
 
-Ubuntu 24.04 host (Qt 6.4+); install packages named in .github/workflows/quality.yml. Use the pinned Rust toolchain from repository root. The app itself has no third-party Rust dependencies. Build and test in a fresh working copy; no physical-device commands.
+Historical host profile: Ubuntu 24.04 with distribution Qt 6.4+. For SH-N5 and later, use the pinned Qt desktop SDK in .github/workflows/quality.yml; see the qualification note below. Use the pinned Rust toolchain from repository root. The app itself has no third-party Rust dependencies. Build and test in a fresh working copy; no physical-device commands.
 
 ```sh
 git status -sb
@@ -62,3 +62,13 @@ SH-N2 owner review: use the consolidated exact-head runner and existing staged c
 See [SH-N5](SH_N5.md) for the gate and initial budgets. Use the existing immutable, locally resolved ARM64 SDK, Docker native coverage/security preflight and the R2 shell-managed foreground controller (three individually activated QtTest tasks). New evidence requires Graph and Text frames from six data routes, absence of daily date controls and actual chart initial viewport geometry, independent provider range end, enlarged text and synthetic performance. Wayland remains actual exposed app frames; failed foreground activation stays HOLD. Host tools are reused without installing dependencies. Owner live preview and hosted CI are still separate; no OS installation.
 
 SH-N5-R2 adds sparse-provider and pointer/painted-plot regression receipts. Native and owner live qualification remain distinct; use the opt-in staged startup procedure, not automatic live preview after synthetic QA.
+
+
+### SH-N5 PR #5 hosted Qt alignment
+
+The accepted SH-N5-R2 source and Titan 2 were qualified with Qt 6.12.1. Hosted run 52857895715 (job 163631750568) used Ubuntu's older Qt 6.4.2: native compilation, QML lint and non-GUI tests passed, but GUI/CLI smoke tests failed (including bound-component context warnings). Align the hosted Ubuntu 24.04 build with the exact Qt 6.12.1 desktop SDK, using the installer action pinned by full commit and explicit versions. Check the SDK before preflight and the actual linked Qt Core before analysis. The CMake configure floor remains unchanged; older Qt versions are not a qualified release profile. The x86_64 hosted development artifact still requires its matching Qt runtime; it is not an Alpine/ARM64 device bundle.
+
+This alignment plus test synchronization correction is not a QML compatibility rewrite and does not change accepted production application source, app version, packaging, runtime behavior, permissions, coverage thresholds, security scans or Sonar configuration. Existing device qualification is identified by the R2 commit, not by a newly built binary for the CI-only descendant. Run the complete local host preflight before publishing with existing shared tools and Docker SDK, then require all hosted PR checks to pass. No additional physical installation or live record collection is required for this workflow/documentation/test-only adjustment. Do not merge until hosted CI is green.
+
+
+PR #5 local preflight follow-up: the first Qt-alignment publication stopped before push. With Qt 6.12.1, 9/10 CTest targets passed, including all UI/CLI/viewport smoke tests. ModelTest had 35 passes and one failure (asynchronousRefreshAndDisconnect, original line 793). NativeAccount ends the in-memory session synchronously, then emits successful keyring removal and the preserved Access changed reason from a separate asynchronous completion. The immediate caption assertion raced that callback even after the connection and data were cleared. Both access-denial tests now use QTRY_COMPARE on the complete expected successful-cleanup caption, retaining the original disconnect, cleared-data, reader/reconnect and retry-count assertions. No assertion is skipped; there is no added fixed delay or retry of a failed test. No NativeAccount, HealthModel or provider code changes. Complete local host preflight and all hosted checks are still required on the corrected candidate.
