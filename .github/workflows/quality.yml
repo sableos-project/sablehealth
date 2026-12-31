@@ -65,7 +65,7 @@ jobs:
           /usr/bin/python3 -B -m coverage xml -o coverage/python.xml
           test -s coverage/python.xml
           cargo llvm-cov --manifest-path core/Cargo.toml --locked --offline --lcov --output-path "$PWD/coverage/rust.lcov" --fail-under-lines 80
-          cmake -S . -B build -DQt6_DIR="$Qt6_DIR" -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DSABLEHEALTH_COVERAGE=ON
+          cmake -S . -B build -DQt6_DIR:PATH="$Qt6_DIR" -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DSABLEHEALTH_COVERAGE=ON
           cmake --build build --parallel 2
           ctest --test-dir build --output-on-failure
           # Keep the unfiltered compiler branch report and line gate. Sonar receives
@@ -79,12 +79,27 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(sed -n 's/^Qt6_DIR:PATH=//p' build/CMakeCache.txt)" = "$Qt6_DIR"
-          linked="$(ldd build/sablehealth)"
+          fail() { printf 'HOLD_CI_LINKED_QT: %s\n' "$1" >&2; exit 1; }
+          cache=build/CMakeCache.txt
+          [[ -f "$cache" ]] || fail "CMake cache missing"
+          # Explicitly typed at configure time, but accept any documented cache
+          # entry type on readback. Compare canonical directories, not spelling.
+          entry="$(grep -E '^Qt6_DIR:[^=]+=' "$cache")" || fail "Qt6_DIR cache entry missing"
+          printf 'CMAKE_QT_CACHE=%s\nEXPECTED_QT_DIR=%s\n' "$entry" "${Qt6_DIR:?missing expected Qt6_DIR}"
+          [[ "$entry" != *$'\n'* ]] || fail "Multiple Qt6_DIR cache entries"
+          configured="${entry#*=}"
+          [[ -d "$configured" ]] || fail "Cached Qt directory missing"
+          expected="$(realpath -e -- "$Qt6_DIR")" || fail "Expected Qt directory missing"
+          actual="$(realpath -e -- "$configured")" || fail "Cached Qt directory invalid"
+          [[ "$actual" == "$expected" ]] || fail "CMake resolved an unexpected Qt SDK"
+          linked="$(ldd build/sablehealth)" || fail "ldd failed"
           printf '%s\n' "$linked"
-          if grep -q 'not found' <<< "$linked"; then exit 1; fi
+          if grep -q 'not found' <<< "$linked"; then fail "Unresolved shared library"; fi
           core="$(awk '$1 == "libQt6Core.so.6" && $2 == "=>" {print $3}' <<< "$linked")"
-          test "$(realpath "$core")" = "$(realpath "$QT_ROOT_DIR/lib/libQt6Core.so.6.12.1")"
+          [[ -f "$core" ]] || fail "Qt Core dependency missing or ambiguous"
+          pinned="$(realpath -e -- "${QT_ROOT_DIR:?missing Qt root}/lib/libQt6Core.so.6.12.1")" || fail "Pinned Qt Core missing"
+          resolved="$(realpath -e -- "$core")" || fail "Linked Qt Core invalid"
+          [[ "$resolved" == "$pinned" ]] || fail "Linked Qt Core is not pinned Qt 6.12.1"
           echo "PASS_CI_LINKED_QT=6.12.1"
       - name: SonarQube Cloud
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -96,7 +111,7 @@ jobs:
         env:
           SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          cmake -S . -B build-release -DQt6_DIR="$Qt6_DIR" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake -S . -B build-release -DQt6_DIR:PATH="$Qt6_DIR" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
           cmake --build build-release --parallel 2
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build-release/sablehealth --smoke-test
           cmake --install build-release --prefix "$PWD/build/stage"
