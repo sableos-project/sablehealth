@@ -49,28 +49,13 @@ Rectangle {
         x: 12; y: 12
         width: Math.max(0, chart.width - 24)
         spacing: 8
-        Label {
-            objectName: "rangeSelectedValue"
-            width: body.width
-            text: chart.rows.length ? (chart.selectedRow.date || "") + " · " + (chart.selectedRow.value || "—") : qsTr("No history loaded")
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-            color: chart.ink
-            font.bold: true
-        }
-        Label {
-            width: body.width
-            text: chart.rows.length ? (chart.selectedRow.detail || "") : qsTr("Connect Google Health to explore your history.")
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-            color: chart.secondary
-        }
         Canvas {
             id: plot
             objectName: "rangePlot"
             width: body.width
             height: 120
-            visible: chart.rows.length > 0
+            visible: chart.numeric.length > 0
+            onVisibleChanged: { if (visible) requestPaint() }
             onWidthChanged: requestPaint()
             onHeightChanged: requestPaint()
             onPaint: {
@@ -119,6 +104,28 @@ Rectangle {
                     chart.select(Math.floor(mouse.x / Math.max(1, plot.width) * chart.rows.length))
                 }
             }
+        }
+        Label {
+            visible: chart.rows.length > 0 && chart.numeric.length === 0
+            width: body.width
+            text: qsTr("No numeric readings in this window")
+            color: chart.secondary; wrapMode: Text.Wrap
+        }
+        Label {
+            objectName: "rangeSelectedValue"
+            width: body.width
+            text: chart.rows.length ? (chart.selectedRow.date || "") + " · " + (chart.selectedRow.value || "—") : qsTr("No history loaded")
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: chart.ink
+            font.bold: true
+        }
+        Label {
+            width: body.width
+            text: chart.rows.length ? (chart.selectedRow.detail || "") : qsTr("Connect Google Health to explore your history.")
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: chart.secondary
         }
         Label {
             width: body.width

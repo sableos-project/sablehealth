@@ -73,11 +73,13 @@ struct HistoryRange {
     bool stale = false;
     bool temperatureDateFiltered = false;
 };
+// Reserved only for an absent day in a seven-day nonnegative overview.
+inline constexpr qint64 MissingHistoryReading = -1;
 struct Summary {
     QDate date;
     QMap<int, Metric> metrics;
     QMap<int, QString> descriptions;
-    QMap<int, QList<qint64>> history;
+    QMap<int, QList<qint64>> history; // Seven dated positions, oldest first; absent days use MissingHistoryReading.
     QDateTime fetchedAt;
     qint64 elapsedMs = 0;
     int requestCount = 0;
@@ -127,8 +129,8 @@ Summary fetchSession(QDate date, const QByteArray &token);
 Summary fetchSession(QDate date, const QByteArray &token, const std::function<bool()> &cancelled);
 Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager, const std::function<bool()> &cancelled = {});
 Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager,
-                     const std::function<bool()> &cancelled, ReadLimits limits, HistoryQuery query = {}, const Progress &progress = {});
-Summary fetchSession(QDate date, const QByteArray &token, const std::function<bool()> &cancelled, HistoryQuery query, const Progress &progress = {});
+                     const std::function<bool()> &cancelled, ReadLimits limits, HistoryQuery query = {}, const Progress &progress = {}, QDate rangeEnd = {});
+Summary fetchSession(QDate date, const QByteArray &token, const std::function<bool()> &cancelled, HistoryQuery query, const Progress &progress = {}, QDate rangeEnd = {});
 QString issueText(const Metric &metric);
 QString checkText(Check check);
 bool hasReadings(const Metric &metric);

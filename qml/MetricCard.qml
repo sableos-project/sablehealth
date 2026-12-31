@@ -35,6 +35,40 @@ Rectangle {
             wrapMode: Text.WordWrap
             width: column.width
         }
+        SleepGraph {
+            id: chronology
+            visible: card.showGraph && card.metricId === 3 && periods.length > 0
+            width: column.width
+            compact: true
+            timeline: card.visible && card.showGraph && card.metricId === 3 ? HealthModel.primarySleepTimeline : ({})
+            ink: card.ink; secondary: card.secondary; accent: card.accent; surface: card.surface
+        }
+        Row {
+            id: sleepStrip
+            visible: card.showGraph && card.metric.graph === 2 && chronology.periods.length === 0 && HealthModel.stageSegments.length > 0
+            width: column.width
+            height: 20
+            spacing: 2
+            Repeater {
+                id: segments
+                model: sleepStrip.visible ? HealthModel.stageSegments : []
+                delegate: Rectangle {
+                    required property var modelData
+                    width: Math.max(0, (sleepStrip.width - Math.max(0, segments.count - 1) * sleepStrip.spacing) * modelData.duration / modelData.total)
+                    height: 18
+                    radius: 2
+                    color: modelData.stage === 0 ? "#D6A34F" : modelData.stage === 2 ? card.accent :
+                           modelData.stage === 3 ? "#8F74C5" : Qt.rgba(card.accent.r, card.accent.g, card.accent.b, 0.35)
+                }
+            }
+        }
+        Label {
+            visible: card.showGraph && card.metric.graph === 2 && chronology.periods.length === 0 && HealthModel.stageSegments.length > 0
+            text: qsTr("Reported stage totals · not a timeline")
+            color: card.secondary
+            wrapMode: Text.WordWrap
+            width: column.width
+        }
         Label {
             objectName: "metricValue"
             textFormat: Text.PlainText
@@ -43,14 +77,6 @@ Rectangle {
             font.pixelSize: card.metricId === 3 || card.metric.multiple === true ? 14 : 25
             font.weight: Font.DemiBold
             wrapMode: Text.WordWrap
-            width: column.width
-        }
-        Label {
-            objectName: "metricDetail"
-            textFormat: Text.PlainText
-            text: card.metric.detail
-            color: card.secondary
-            wrapMode: Text.Wrap
             width: column.width
         }
         Canvas {
@@ -85,39 +111,21 @@ Rectangle {
             text: qsTr("%1% · %2 goal").arg(Math.round(goalRing.progress * 100)).arg(HealthModel.stepGoal)
             color: card.secondary; wrapMode: Text.Wrap
         }
-        SleepGraph {
-            id: chronology
-            visible: card.showGraph && card.metricId === 3 && periods.length > 0
+        Label {
+            objectName: "stepGraphUnavailable"
+            visible: card.visible && card.showGraph && card.metricId === 0 && !goalRing.visible
             width: column.width
-            compact: true
-            timeline: card.visible && card.showGraph && card.metricId === 3 ? HealthModel.primarySleepTimeline : ({})
-            ink: card.ink; secondary: card.secondary; accent: card.accent; surface: card.surface
-        }
-        Row {
-            id: sleepStrip
-            visible: card.showGraph && card.metric.graph === 2 && chronology.periods.length === 0
-            width: column.width
-            height: 20
-            spacing: 2
-            Repeater {
-                id: segments
-                model: sleepStrip.visible ? HealthModel.stageSegments : []
-                delegate: Rectangle {
-                    required property var modelData
-                    width: Math.max(0, (sleepStrip.width - Math.max(0, segments.count - 1) * sleepStrip.spacing) * modelData.duration / modelData.total)
-                    height: 18
-                    radius: 2
-                    color: modelData.stage === 0 ? "#D6A34F" : modelData.stage === 2 ? card.accent :
-                           modelData.stage === 3 ? "#8F74C5" : Qt.rgba(card.accent.r, card.accent.g, card.accent.b, 0.35)
-                }
-            }
+            text: HealthModel.stepGoal > 0 ? qsTr("Step progress unavailable") : qsTr("Set a step goal in Settings to show progress")
+            color: card.secondary; wrapMode: Text.Wrap
         }
         Label {
-            visible: card.showGraph && card.metric.graph === 2 && chronology.periods.length === 0
-            text: qsTr("Reported stage totals · not a timeline")
+            objectName: "metricDetail"
+            textFormat: Text.PlainText
+            text: card.metric.detail
             color: card.secondary
-            wrapMode: Text.WordWrap
+            wrapMode: Text.Wrap
             width: column.width
         }
+
     }
 }

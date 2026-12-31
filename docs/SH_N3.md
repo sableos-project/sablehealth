@@ -64,3 +64,7 @@ New provider, history, model and UI regressions cover matching and other-date ro
 See ZIP instructions: apply exact patch in a fresh detached worktree, build with the existing pinned image, run native target QA and collect a synthetic-only archive, launch live preview. Hosted CI/quality/security gates remain after owner validation. If installed device Qt Test runtime is unavailable, report HOLD, do not install packages or claim the test passed. The existing preview remains test-only and temporary.
 
 Minimal live checks once: reopening gets data without new browser (or reports genuine provider reauthorization); pull once on a live data page and compare status; verify one actual sleep timeline or explicit totals-only fallback; confirm Sources controls without disconnecting an otherwise good grant. Disconnect clearing is covered by isolated automated tests; if intentionally testing real Disconnect, expect new approval. No live account details, actual health values or screenshots should enter the returned evidence. No permanent installation, system update or compositor change.
+
+## Closure — 2026-12-30
+
+PR #4 merged after R4.3 owner physical acceptance (13/13 daily, 8/8 origins, shared screens, Today/Yesterday and pull-to-refresh) and all three exact PR checks green. Main merge `2722b2485957492c3a5b6b4328b2f104196350ef`. The earlier reboot cause remains unresolved; no multi-device or broad stability claim. Historical HOLD paragraphs above record prior attempts, not the accepted PR #4 disposition.

@@ -49,6 +49,10 @@ bool NativeAccount::loadCredentials(const QByteArray &bytes) {
 
 void NativeAccount::disconnectAccount(QString reason) {
     endSession();
+    if (m_preserveSavedConnection) {
+        emit stateChanged(reason.isEmpty() ? QStringLiteral("Diagnostic session ended · Saved connection retained") : reason);
+        return;
+    }
     m_remembered = false;
     storeCall([](CredentialStore &store) { return store.remove(); }, [this, reason](CredentialStore::Result result) {
         const auto message = result.status == CredentialStore::Status::Ready

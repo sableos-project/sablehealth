@@ -328,13 +328,19 @@ HistoryResult historyValues(int id, QDate date, const Response &response) {
         const auto metric = parse(id, day, {200, QJsonDocument(QJsonObject{{key, QJsonArray{row}}}).toJson(QJsonDocument::Compact)});
         if (!day.isValid() || day < date.addDays(-6) || day > date || values.contains(day) || metric.status == Status::Held)
             return {{}, true};
-        if (metric.status != Status::Available)
-            return {};
-        values.insert(day, metric.value);
+        if (metric.status == Status::Available && metric.value >= 0)
+            values.insert(day, metric.value);
+        else if (metric.status == Status::Missing)
+            values.insert(day, MissingHistoryReading);
+        else
+            return {{}, true};
     }
-    if (values.size() != 7)
+    if (std::none_of(values.cbegin(), values.cend(), [](qint64 value) { return value >= 0; }))
         return {};
-    return {values.values(), false};
+    QList<qint64> ordered;
+    for (int offset = 6; offset >= 0; --offset)
+        ordered.append(values.value(date.addDays(-offset), MissingHistoryReading));
+    return {ordered, false};
 }
 } // namespace
 
@@ -623,7 +629,7 @@ Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager 
 }
 
 Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager &manager,
-                     const std::function<bool()> &cancelled, ReadLimits limits, HistoryQuery query, const Progress &progress) {
+                     const std::function<bool()> &cancelled, ReadLimits limits, HistoryQuery query, const Progress &progress, QDate rangeEnd) {
     if (!validToken(token) || !date.isValid() || limits.requestMs < 1 || limits.requestMs > ReadLimits::MaxRequestMs
         || limits.totalMs < 1 || limits.totalMs > ReadLimits::MaxTotalMs || (query.enabled && !History::valid(query)))
         return {};
@@ -675,8 +681,9 @@ Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager 
     }
     if (query.enabled && !denied()) {
         transport.beginPhase(40000);
-        transport.preload(History::plans(date, query));
-        result.range = History::read(date, query, fetch);
+        const auto end = rangeEnd.isValid() ? rangeEnd : date;
+        transport.preload(History::plans(end, query));
+        result.range = History::read(end, query, fetch);
         if (result.range.httpStatus == 401 || result.range.httpStatus == 403)
             denySummary(result, result.range.httpStatus);
         result.incomplete = result.incomplete || result.range.partial || result.range.issue != Issue::None;
@@ -685,9 +692,9 @@ Summary fetchSession(QDate date, const QByteArray &token, QNetworkAccessManager 
     result.requestCount = transport.requestCount();
     return result;
 }
-Summary fetchSession(QDate date, const QByteArray &token, const std::function<bool()> &cancelled, HistoryQuery query, const Progress &progress) {
+Summary fetchSession(QDate date, const QByteArray &token, const std::function<bool()> &cancelled, HistoryQuery query, const Progress &progress, QDate rangeEnd) {
     QNetworkAccessManager manager;
     manager.setProxy(QNetworkProxy::NoProxy);
-    return fetchSession(date, token, manager, cancelled, {}, query, progress);
+    return fetchSession(date, token, manager, cancelled, {}, query, progress, rangeEnd);
 }
 } // namespace GoogleHealth

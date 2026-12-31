@@ -13,12 +13,14 @@ Column {
     required property color accent
     property int session: -1
     property bool graphMode: true
+    property Component summaryComponent
     property string chartMode: "Timeline"
     property int journalPage: 0
     readonly property int pageSize: 24
     readonly property var records: visible ? HealthModel.sourceSleepRecords : []
     readonly property var timeline: visible && HealthModel.sessionActive
-        ? (session === -1 ? HealthModel.primarySleepTimeline : HealthModel.sleepTimeline(session)) : ({})
+        ? (session === -1 ? HealthModel.primarySleepTimeline
+            : session < records.length ? HealthModel.sleepTimeline(session) : ({})) : ({})
     readonly property var periods: timeline.periods || []
     readonly property var visiblePeriods: periods.slice(journalPage * pageSize, (journalPage + 1) * pageSize)
     function resetSession() { session = -1; journalPage = 0 }
@@ -36,6 +38,75 @@ Column {
         return true
     }
     spacing: 8
+    Rectangle {
+        width: screen.width
+        radius: 12
+        color: screen.surface
+        implicitHeight: contents.implicitHeight + 20
+        Column {
+            id: contents
+            x: 10; y: 10
+            width: Math.max(1, parent.width - 20)
+            spacing: 6
+            Label {
+                width: contents.width
+                text: qsTr("Sleep stages")
+                color: screen.ink; font.bold: true
+            }
+            Label {
+                objectName: "sleepTimelineUnavailable"
+                visible: screen.periods.length === 0
+                width: contents.width
+                text: screen.session === -1 ? qsTr("No reported stage timeline. Summary totals, if available, appear below.")
+                    : qsTr("This individual record has no reported stage timeline.")
+                color: screen.secondary; wrapMode: Text.Wrap
+            }
+            SleepGraph {
+                width: contents.width
+                visible: screen.graphMode && screen.periods.length > 0
+                timeline: screen.timeline
+                mode: screen.chartMode
+                ink: screen.ink; secondary: screen.secondary; surface: screen.surface; accent: screen.accent
+            }
+            Row {
+                id: charts
+                width: contents.width
+                spacing: 4
+                visible: screen.graphMode && screen.periods.length > 0
+                Repeater {
+                    model: ["Timeline", "Donut", "Stacked"]
+                    ActionButton {
+                        required property string modelData
+                        objectName: "sleepChart" + modelData
+                        text: modelData
+                        width: (charts.width - 2 * charts.spacing) / 3
+                        selectionControl: true
+                        selected: screen.chartMode === modelData
+                        ink: screen.ink; surface: screen.surface; accent: screen.accent
+                        onClicked: screen.chartMode = modelData
+                    }
+                }
+            }
+            Label {
+                objectName: "sleepAnalytics"
+                visible: screen.periods.length > 0
+                width: contents.width
+                text: screen.timeline.analytics || ""
+                textFormat: Text.PlainText
+                color: screen.secondary; wrapMode: Text.Wrap
+            }
+            Repeater {
+                model: screen.timeline.totals || []
+                Label {
+                    required property var modelData
+                    width: contents.width
+                    text: modelData.label + " · " + modelData.duration
+                    textFormat: Text.PlainText
+                    color: screen.ink; wrapMode: Text.Wrap
+                }
+            }
+        }
+    }
     ComboBox {
         id: sessions
         objectName: "sleepSessionPicker"
@@ -87,86 +158,11 @@ Column {
         color: screen.ink
         font.bold: true
     }
-    Row {
-        id: modes
+    Loader {
+        active: screen.visible
+        visible: screen.session === -1
         width: screen.width
-        spacing: 6
-        ActionButton {
-            objectName: "sleepGraphMode"
-            width: (modes.width - modes.spacing) / 2
-            text: qsTr("Graph")
-            selected: screen.graphMode
-            ink: screen.ink; surface: screen.surface; accent: screen.accent
-            onClicked: screen.graphMode = true
-        }
-        ActionButton {
-            objectName: "sleepTextMode"
-            width: (modes.width - modes.spacing) / 2
-            text: qsTr("Text")
-            selected: !screen.graphMode
-            ink: screen.ink; surface: screen.surface; accent: screen.accent
-            onClicked: screen.graphMode = false
-        }
-    }
-    Row {
-        id: charts
-        width: screen.width
-        spacing: 4
-        visible: screen.graphMode && screen.periods.length > 0
-        Repeater {
-            model: ["Timeline", "Donut", "Stacked"]
-            ActionButton {
-                required property string modelData
-                objectName: "sleepChart" + modelData
-                text: modelData
-                width: (charts.width - 2 * charts.spacing) / 3
-                selected: screen.chartMode === modelData
-                ink: screen.ink; surface: screen.surface; accent: screen.accent
-                onClicked: screen.chartMode = modelData
-            }
-        }
-    }
-    Rectangle {
-        width: screen.width
-        radius: 12
-        color: screen.surface
-        implicitHeight: contents.implicitHeight + 20
-        Column {
-            id: contents
-            x: 10; y: 10
-            width: Math.max(1, parent.width - 20)
-            spacing: 6
-            Label {
-                width: contents.width
-                text: qsTr("Sleep stages")
-                color: screen.ink; font.bold: true
-            }
-            Label {
-                objectName: "sleepTimelineUnavailable"
-                visible: screen.periods.length === 0
-                width: contents.width
-                text: screen.session === -1 ? qsTr("No reported stage timeline. Summary totals, if available, appear below.")
-                    : qsTr("This individual record has no reported stage timeline.")
-                color: screen.secondary; wrapMode: Text.Wrap
-            }
-            SleepGraph {
-                width: contents.width
-                visible: screen.graphMode && screen.periods.length > 0
-                timeline: screen.timeline
-                mode: screen.chartMode
-                ink: screen.ink; secondary: screen.secondary; surface: screen.surface; accent: screen.accent
-            }
-            Repeater {
-                model: screen.timeline.totals || []
-                Label {
-                    required property var modelData
-                    width: contents.width
-                    text: modelData.label + " · " + modelData.duration
-                    textFormat: Text.PlainText
-                    color: screen.ink; wrapMode: Text.Wrap
-                }
-            }
-        }
+        sourceComponent: screen.summaryComponent
     }
     Label {
         visible: screen.periods.length > 0

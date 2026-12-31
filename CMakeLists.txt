@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(SableHealth VERSION 0.6.0 LANGUAGES CXX)
+project(SableHealth VERSION 0.9.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -14,7 +14,7 @@ add_custom_command(OUTPUT "${RUST_LIB}"
   COMMAND "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${RUST_TARGET_DIR}"
           "${CARGO}" build --locked --offline --release
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/core"
-  DEPENDS core/src/lib.rs core/src/summary.rs core/src/provider.rs core/src/provenance.rs core/src/history.rs core/Cargo.toml core/Cargo.lock rust-toolchain.toml
+  DEPENDS core/src/analytics.rs core/src/lib.rs core/src/summary.rs core/src/provider.rs core/src/provenance.rs core/src/history.rs core/Cargo.toml core/Cargo.lock rust-toolchain.toml
   VERBATIM)
 add_custom_target(sablehealth_rust DEPENDS "${RUST_LIB}")
 add_library(sablehealth_core STATIC IMPORTED GLOBAL)
@@ -122,7 +122,7 @@ if(BUILD_TESTING)
   add_test(NAME ui_test COMMAND ui_test)
   set_tests_properties(ui_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;SABLEHEALTH_UI_EVIDENCE=${CMAKE_CURRENT_BINARY_DIR}/ui-evidence"
-    TIMEOUT 150)
+    TIMEOUT 240)
 
   add_test(NAME cli_boundaries COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cli.py" "$<TARGET_FILE:sablehealth>")

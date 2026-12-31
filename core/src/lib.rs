@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Live-only native presentation catalog and bounded measurement normalization.
 #![forbid(unsafe_op_in_unsafe_fn)]
+pub mod analytics;
 pub mod history;
 pub mod provenance;
 pub mod provider;

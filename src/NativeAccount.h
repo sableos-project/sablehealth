@@ -26,6 +26,7 @@ public:
     void endSession();
     void restore();
     void refreshAccess();
+    void setPreserveSavedConnection(bool preserve) { m_preserveSavedConnection = preserve; }
     bool remembered() const { return m_remembered; }
     QByteArray token() const;
     bool connected() const;
@@ -49,6 +50,7 @@ private:
     QThreadPool m_storePool;
     bool m_remembered = false;
     bool m_needsSave = false;
+    bool m_preserveSavedConnection = false;
     bool m_refreshing = false;
     QString m_redirect;
     quint64 m_generation = 0;

@@ -54,3 +54,13 @@ The old and candidate access token deadlines are separate. A candidate is promot
 ## SH-N3 R4 sync state and risk boundary
 
 The prior 45-second all-phase deadline is superseded by the bounded phased reader in SH_N3.md. QtConcurrent promise mode delivers one intermediate daily/overview result and one final result through the generation-bound watcher. A session-only two-date snapshot map stores final results, and account loss/disconnect clears it. Explicit data properties notify only when displayed data/selection changes; the one-second status timer emits a separate caption signal. No data is persisted and no additional provider endpoint, consent scope or OS integration is added. The reported Vitals reboot is unresolved, not a proven application exception or confirmed platform cause.
+
+## SH-N4 analytics boundary
+
+Two new by-value C ABI functions calculate bounded observed-day metrics and elapsed session percentages in Rust. HealthExplorer validates the exact history window and classifies its explicit days; HealthModel checks chronology and uses the existing source record. QML reads the same session data notifications, not status ticks. See SH_N4.md for the formula and withholding policy. No provider/credential/network/storage change.
+
+## SH-N5 independent history and presentation
+
+Daily snapshots remain keyed by their selected day. The range query has a separate bounded in-memory end-day offset and only exact matching result date/metric/window can be presented. The production reader sends the independently selected range end through the existing transport; it retains the original concurrency, deadlines, cancellation and denial rules. Trends and History share the range renderer. Opening or changing a historical window can request a bounded read; moving between daily pages does not. No background bulk sync, persistent health store, scope or new dependency.
+
+SH-N5-R2 removes daily date selection from the UI but leaves model date guards intact. Seven-day overview arrays retain validated positions, using an internal missing sentinel that maps to an invalid QVariant rather than a number; renderers never bridge missing days or include them in bounds. No new transport calls or persistence. See [SH-N5-R2](SH_N5_R2.md).

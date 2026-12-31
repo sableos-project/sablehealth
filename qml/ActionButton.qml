@@ -8,7 +8,10 @@ Button {
     property color surface: "#FFFFFF"
     property color accent: "#1A6FA0"
     property bool selected: false
-    implicitHeight: 48
+    property bool selectionControl: false
+    Accessible.checkable: selectionControl
+    Accessible.checked: selectionControl && selected
+    implicitHeight: Math.max(48, (contentItem ? contentItem.implicitHeight : 0) + topPadding + bottomPadding)
     implicitWidth: Math.max(48, contentItem.implicitWidth + 14)
     padding: 7
     focusPolicy: Qt.StrongFocus
